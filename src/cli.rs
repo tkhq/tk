@@ -24,6 +24,7 @@ use crate::{
     keygen::GenerateArgs,
     operations::{ActivityCommand, RequestArgs, run_activity},
     output::{ColorChoice, Ctx, ErrorMessage, MessageFormat, Shell, StdCtx},
+    private_keys::{PreparedPrivateKeyCommand, PrivateKeyCommand},
     resources::{ApiKeyCommand, PolicyCommand, PreparedResource, UserCommand},
     secrets::{PreparedSecret, SecretCommand},
     sessions::{self, SessionCommand},
@@ -215,6 +216,9 @@ async fn run_operation(
         Operation::Sign { command } => {
             run_prepared(command.prepare(), options, PreparedWalletCommand::run).await
         }
+        Operation::PrivateKey { command } => {
+            run_prepared(command.prepare(), options, PreparedPrivateKeyCommand::run).await
+        }
         Operation::Secret { command } => {
             let result = run_prepared(
                 command.prepare(ctx.is_non_interactive()),
@@ -388,6 +392,11 @@ enum Operation {
         #[command(subcommand)]
         command: SignCommand,
     },
+    /// Manage private keys.
+    PrivateKey {
+        #[command(subcommand)]
+        command: PrivateKeyCommand,
+    },
     /// Manage encrypted secrets.
     Secret {
         #[command(subcommand)]
@@ -451,6 +460,7 @@ impl Operation {
             Operation::ApiKey { .. } => "api-key",
             Operation::Wallet { .. } => "wallet",
             Operation::Sign { .. } => "sign",
+            Operation::PrivateKey { .. } => "private-key",
             Operation::Secret { .. } => "secret",
             Operation::Session { .. } => "session",
             Operation::Gpg { .. } => "gpg",

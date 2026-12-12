@@ -1,8 +1,8 @@
 # Resources
 
-Manage users, policies, API keys, and wallets. Create and update commands
-take the request's parameters object as `--input-json JSON` or
-`--input-file PATH` (`-` for stdin), without organization ID or activity
+Manage users, policies, API keys, wallets, and private keys. Create and
+update commands take the request's parameters object as `--input-json JSON`
+or `--input-file PATH` (`-` for stdin), without organization ID or activity
 envelope.
 
 Follow [authentication](./authentication.md) first.
@@ -109,6 +109,19 @@ tk wallet update --input-json '{"walletId": "WALLET_ID", "walletName": "ops"}'
 tk wallet account list --wallet-id WALLET_ID --limit 50
 tk wallet account list --wallet-id WALLET_ID --cursor ACCOUNT_ID
 tk wallet account create --input-file ./accounts.json
+```
+
+## Private keys
+
+```bash
+tk private-key list
+tk private-key get --id PRIVATE_KEY_ID
+tk private-key create --input-json '{"privateKeys": [{
+  "privateKeyName": "hot",
+  "curve": "CURVE_SECP256K1",
+  "privateKeyTags": [],
+  "addressFormats": ["ADDRESS_FORMAT_ETHEREUM"]
+}]}'
 ```
 
 A command that needs approval exits zero with status `pending` and an

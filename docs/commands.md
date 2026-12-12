@@ -43,6 +43,7 @@ Subcommands:
 - [`tk api-key`](#tk-api-key): Manage registered API credentials
 - [`tk wallet`](#tk-wallet): Manage wallets and accounts
 - [`tk sign`](#tk-sign): Sign payloads and serialized transactions
+- [`tk private-key`](#tk-private-key): Manage private keys
 - [`tk secret`](#tk-secret): Manage encrypted secrets
 - [`tk session`](#tk-session): Rotate short-lived credentials for agent profiles
 - [`tk gpg`](#tk-gpg): Sign with PGP keys backed by wallet accounts
@@ -851,6 +852,57 @@ Sign an already serialized transaction; does not broadcast
 
 ```
 tk sign transaction [OPTIONS] <--input-json <INPUT_JSON>|--input-file <INPUT_FILE>>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--input-json <INPUT_JSON>` |  | Inline JSON parameters (no activity envelope) |
+| `--input-file <INPUT_FILE>` |  | Read JSON parameters from a file, or - for stdin |
+
+Constraints:
+
+- exactly one of `--input-json`, `--input-file`
+
+### `tk private-key`
+
+Manage private keys
+
+```
+tk private-key [OPTIONS] <COMMAND>
+```
+
+Subcommands:
+
+- [`tk private-key list`](#tk-private-key-list): List private keys
+- [`tk private-key get`](#tk-private-key-get): Fetch one private key by ID
+- [`tk private-key create`](#tk-private-key-create): Create private keys from a `CreatePrivateKeysIntentV2` parameters object
+
+#### `tk private-key list`
+
+List private keys
+
+```
+tk private-key list [OPTIONS]
+```
+
+#### `tk private-key get`
+
+Fetch one private key by ID
+
+```
+tk private-key get [OPTIONS] --id <ID>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--id <ID>` | required | Private key ID |
+
+#### `tk private-key create`
+
+Create private keys from a `CreatePrivateKeysIntentV2` parameters object
+
+```
+tk private-key create [OPTIONS] <--input-json <INPUT_JSON>|--input-file <INPUT_FILE>>
 ```
 
 | Argument | Notes | Description |
