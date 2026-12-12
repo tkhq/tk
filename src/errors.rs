@@ -358,6 +358,9 @@ fn classify_turnkey_client_error(error: &TurnkeyClientError) -> Classification {
         | TurnkeyClientError::MissingActivity
         | TurnkeyClientError::MissingResult
         | TurnkeyClientError::MissingInnerResult
+        | TurnkeyClientError::InvalidReceiptStamp(_)
+        | TurnkeyClientError::InvalidSubmissionActivity(_)
+        | TurnkeyClientError::SubmissionFailed(_)
         | TurnkeyClientError::ExceededRetries(_) => Classification::new(ErrorCode::ApiError, None),
         TurnkeyClientError::BuilderMissingApiKey
         | TurnkeyClientError::ReqwestBuilder(_)

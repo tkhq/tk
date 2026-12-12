@@ -210,7 +210,7 @@ impl PendingExport {
             ))
             .into());
         }
-        let recipient = ExportClient::dangerous_from_bytes(&*ikm, quorum);
+        let recipient = ExportClient::dangerous_from_bytes(&*ikm, quorum)?;
         if recipient.target_public_key()? != self.target_public_key {
             return Err(InvalidInput(format!(
                 "pending export state {} key material does not match its target key",
@@ -363,7 +363,7 @@ pub(super) async fn export_value(
 
     let mut ikm = Zeroizing::new([0u8; 32]);
     OsRng.fill_bytes(&mut *ikm);
-    let recipient = ExportClient::dangerous_from_bytes(*ikm, quorum);
+    let recipient = ExportClient::dangerous_from_bytes(*ikm, quorum)?;
     let target_public_key = recipient.target_public_key()?;
     let submitted = submit_activity(
         auth,
@@ -441,7 +441,7 @@ fn decrypt(
                 "export result did not contain exactly one payload",
             )
         })?;
-    let value = Zeroizing::new(recipient.decrypt_secret(bundle, org_id.to_string())?);
+    let value = recipient.decrypt_secret(bundle, org_id.to_string())?;
     if value.is_empty() {
         return Err(ActivityError::new(
             ActivityErrorKind::MalformedResponse,
