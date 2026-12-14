@@ -211,13 +211,18 @@ async fn run_operation(
             command: ApiKeyCommands::Remote(command),
         } => run_prepared(command.prepare(), options, PreparedResource::run).await,
         Operation::Wallet { command } => {
-            run_prepared(command.prepare(), options, PreparedWalletCommand::run).await
+            let prepared = command.prepare(ctx.is_non_interactive());
+            let result = run_prepared(prepared, options, PreparedWalletCommand::run).await;
+            return emit(&mut ctx, result);
         }
         Operation::Sign { command } => {
-            run_prepared(command.prepare(), options, PreparedWalletCommand::run).await
+            let result = run_prepared(command.prepare(), options, PreparedWalletCommand::run).await;
+            return emit(&mut ctx, result);
         }
         Operation::PrivateKey { command } => {
-            run_prepared(command.prepare(), options, PreparedPrivateKeyCommand::run).await
+            let prepared = command.prepare(ctx.is_non_interactive());
+            let result = run_prepared(prepared, options, PreparedPrivateKeyCommand::run).await;
+            return emit(&mut ctx, result);
         }
         Operation::Secret { command } => {
             let result = run_prepared(

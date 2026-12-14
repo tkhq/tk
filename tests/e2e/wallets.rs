@@ -199,3 +199,89 @@ fn sign_payload_returns_r_s_v_and_sign_transaction_returns_type2_hex() {
     assert!(tx.len() > UNSIGNED_EIP1559_TX.len());
     hex::decode(tx).unwrap();
 }
+
+#[test]
+#[ignore]
+fn wallet_and_account_export_import_round_trip() {
+    let run = Run::new();
+    let path = "m/44'/60'/0'/0/0";
+    let created = run.submit(
+        run.admin().args([
+            "wallet",
+            "create",
+            "--input-json",
+            &json!({"walletName": run.name("export-source"), "accounts": [eth_account(path)]})
+                .to_string(),
+        ]),
+        "wallet.create",
+    );
+    let created = result(&created, "createWalletResult");
+    let wallet_id = created["walletId"].as_str().unwrap().to_string();
+    let address = created["addresses"][0].as_str().unwrap().to_string();
+
+    let exported = run.export_as(
+        run.admin().args(["wallet", "export", "--id", &wallet_id]),
+        "wallet.export",
+    );
+    assert_eq!(exported["data"]["walletId"], wallet_id);
+    assert_eq!(
+        exported["data"]["activity"]["type"],
+        "ACTIVITY_TYPE_EXPORT_WALLET"
+    );
+    let mnemonic = exported["data"]["value"].as_str().unwrap().to_string();
+    assert!(matches!(mnemonic.split(' ').count(), 12 | 24), "{exported}");
+
+    let dest = Run::new();
+    let imported = dest.submit(
+        dest.admin()
+            .args(["wallet", "import", "--name", &dest.name("imported")])
+            .write_stdin(format!("{mnemonic}\n")),
+        "wallet.import",
+    );
+    let imported_id = result(&imported, "importWalletResult")["walletId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let accounts = dest.submit(
+        dest.admin().args([
+            "wallet",
+            "account",
+            "create",
+            "--input-json",
+            &json!({"walletId": imported_id, "accounts": [eth_account(path)]}).to_string(),
+        ]),
+        "wallet.account.create",
+    );
+    assert_eq!(
+        result(&accounts, "createWalletAccountsResult")["addresses"][0],
+        address
+    );
+
+    let key = run.export_as(
+        run.admin()
+            .args(["wallet", "account", "export", "--address", &address]),
+        "wallet.account.export",
+    );
+    assert_eq!(key["data"]["address"], address);
+    let hex_key = key["data"]["value"].as_str().unwrap().to_string();
+    assert_eq!(hex_key.len(), 64, "{key}");
+    let as_key = dest.submit(
+        dest.admin()
+            .args([
+                "private-key",
+                "import",
+                "--name",
+                &dest.name("account-key"),
+                "--curve",
+                "CURVE_SECP256K1",
+                "--address-format",
+                "ADDRESS_FORMAT_ETHEREUM",
+            ])
+            .write_stdin(hex_key),
+        "private-key.import",
+    );
+    assert_eq!(
+        result(&as_key, "importPrivateKeyResult")["addresses"][0]["address"],
+        address
+    );
+}

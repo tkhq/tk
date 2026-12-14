@@ -1,9 +1,9 @@
 # Resources
 
-Manage users, policies, API keys, wallets, and private keys. Create and
-update commands take the request's parameters object as `--input-json JSON`
-or `--input-file PATH` (`-` for stdin), without organization ID or activity
-envelope.
+Manage users, policies, API keys, wallets, and private keys, and export and
+import key material. Create and update commands take the request's parameters
+object as `--input-json JSON` or `--input-file PATH` (`-` for stdin), without
+organization ID or activity envelope.
 
 Follow [authentication](./authentication.md) first.
 
@@ -123,6 +123,28 @@ tk private-key create --input-json '{"privateKeys": [{
   "addressFormats": ["ADDRESS_FORMAT_ETHEREUM"]
 }]}'
 ```
+
+## Export and import
+
+```bash
+# Print a wallet's mnemonic, or write it to a new 0600 file with --out.
+tk wallet export --id WALLET_ID --out ./mnemonic.txt
+# Print an account's or a private key's raw key, as hex or as a Solana keypair.
+tk wallet account export --address 0x… --key-format hexadecimal
+tk private-key export --id PRIVATE_KEY_ID
+# Import from a file, stdin, or a no-echo prompt; never from an argument.
+tk wallet import --name restored --from-file ./mnemonic.txt
+tk private-key import --name hot --curve CURVE_SECP256K1 \
+  --address-format ADDRESS_FORMAT_ETHEREUM --from-file ./key.hex
+```
+
+Exports encrypt to a one-time key and verify the enclave's signature before
+decrypting; the plaintext is never logged and `--out` refuses an existing
+file. An export that goes `pending` saves its key under the state directory,
+and running the same command after approval finishes it. An import whose
+init activity goes `pending` returns that activity; after approval, run the
+same import again with `--init-activity-id ACTIVITY_ID`. An imported wallet
+has no accounts until `wallet account create` adds them.
 
 A command that needs approval exits zero with status `pending` and an
 activity ID; see [activities](./activities.md).

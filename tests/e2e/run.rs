@@ -486,28 +486,33 @@ impl Run {
     /// Runs `secret export` until it delivers the value, handling approval
     /// and transient activity failures.
     pub(crate) fn export(&self, cmd: &mut Command) -> Value {
+        self.export_as(cmd, "secret.export")
+    }
+
+    /// Runs an export command named `command` until it delivers the value.
+    pub(crate) fn export_as(&self, cmd: &mut Command, command: &str) -> Value {
         for attempt in 1..=ATTEMPTS {
             let (exit, record, stdout) = self.attempt(cmd);
             if exit != Some(0) {
                 if activity_failed(&record) && attempt < ATTEMPTS {
                     eprintln!(
-                        "secret.export failed server-side, attempt {attempt}/{ATTEMPTS}: {record}"
+                        "{command} failed server-side, attempt {attempt}/{ATTEMPTS}: {record}"
                     );
                     backoff(attempt);
                     continue;
                 }
-                panic!("secret.export failed\nstdout: {stdout}");
+                panic!("{command} failed\nstdout: {stdout}");
             }
-            assert_eq!(record["command"], "secret.export", "{record}");
+            assert_eq!(record["command"], command, "{record}");
             match record["status"].as_str() {
                 Some("completed") => return record,
                 Some("pending") => {
                     self.wait(&id_of(&record));
                 }
-                other => panic!("unexpected secret.export status {other:?}: {record}"),
+                other => panic!("unexpected {command} status {other:?}: {record}"),
             }
         }
-        panic!("secret.export did not deliver within {ATTEMPTS} attempts")
+        panic!("{command} did not deliver within {ATTEMPTS} attempts")
     }
 
     /// Submits a raw activity request as `bundle` and returns its completed

@@ -2,19 +2,26 @@
 //! that key so the same command can resume after approval.
 
 use std::{
-    fmt::Display,
+    fmt::{self, Display, Formatter},
+    fs::symlink_metadata,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Error, Result};
+use clap::ValueEnum;
 use rand_core::{OsRng, RngCore};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, from_slice, json, to_vec};
+use sha2::{Digest, Sha256};
+use ssh_key::private::Ed25519Keypair;
 use tokio::fs;
 use tracing::warn;
 use turnkey_client::generated::immutable::{
-    activity::v1::{ExportSecretParams, ExportSecretsIntent},
+    activity::v1::{
+        ExportPrivateKeyIntent, ExportSecretParams, ExportSecretsIntent, ExportWalletAccountIntent,
+        ExportWalletIntent,
+    },
     models::v1::{KeyValue, TransportEncryptionSuite},
 };
 use turnkey_enclave_encrypt::{QuorumPublicKey, client::ExportClient};
@@ -22,32 +29,100 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{
-    auth::{ResolvedAuth, SecureCreateError, secure_create, secure_create_dir_all},
+    auth::{ResolvedAuth, SecureCreateError, secure_create, secure_create_dir_all, state_dir},
     errors::{ActivityError, ActivityErrorKind, InvalidInput, Malformed},
     operations::{OperationOutput, observed, query_activity, submit_activity},
 };
 
-pub(crate) const SECRET_EXPORT: &str = "secret.export";
 const NEXT_STEP: &str = "After approval, run the same export command again.";
 
-/// Key material to export, with the request fields its activity takes.
-pub(crate) enum ExportTarget {
-    Secret { id: Uuid, context: Vec<KeyValue> },
+/// Encoding of a raw 32-byte private key.
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum KeyFormat {
+    #[default]
+    Hexadecimal,
+    Solana,
 }
 
-impl ExportTarget {
-    fn resource(&self) -> Resource {
+impl KeyFormat {
+    fn encode(self, key: Zeroizing<Vec<u8>>) -> Result<Zeroizing<String>> {
         match self {
-            Self::Secret { id, context: _ } => Resource::Secret(*id),
+            Self::Hexadecimal => Ok(Zeroizing::new(hex::encode(&*key))),
+            Self::Solana => {
+                let seed = seed(&key)?;
+                let mut keypair = Zeroizing::new([0u8; 64]);
+                keypair[..32].copy_from_slice(seed);
+                keypair[32..].copy_from_slice(&Ed25519Keypair::from_seed(seed).public.0);
+                Ok(Zeroizing::new(bs58::encode(&*keypair).into_string()))
+            }
         }
     }
 
-    async fn submit(self, auth: &ResolvedAuth, target_public_key: String) -> Result<Value> {
+    /// Parses a private key in this encoding into its 32 raw bytes.
+    pub(crate) fn decode(self, text: &str) -> Result<Zeroizing<Vec<u8>>> {
+        let key = match self {
+            // Decode errors quote a character of the key, so they are not kept as a source.
+            Self::Hexadecimal => Zeroizing::new(
+                hex::decode(text.strip_prefix("0x").unwrap_or(text))
+                    .map_err(|_key_bearing| InvalidInput("private key is not valid hex".into()))?,
+            ),
+            Self::Solana => {
+                let mut decoded =
+                    Zeroizing::new(bs58::decode(text).into_vec().map_err(|_key_bearing| {
+                        InvalidInput("private key is not valid base58".into())
+                    })?);
+                if decoded.len() == 64 {
+                    let derived = Ed25519Keypair::from_seed(seed(&decoded[..32])?).public;
+                    if decoded[32..] != derived.0[..] {
+                        return Err(InvalidInput(
+                            "Solana keypair's public key does not match its private key".into(),
+                        )
+                        .into());
+                    }
+                    decoded.truncate(32);
+                }
+                decoded
+            }
+        };
+        seed(&key)?;
+        Ok(key)
+    }
+}
+
+fn seed(key: &[u8]) -> Result<&[u8; 32]> {
+    key.try_into()
+        .map_err(|_wrong_length| InvalidInput("private key must be 32 bytes".into()).into())
+}
+
+/// Key material to export, with the request fields its activity takes.
+pub enum ExportTarget {
+    Secret { id: Uuid, context: Vec<KeyValue> },
+    Wallet(Uuid),
+    WalletAccount { address: String, format: KeyFormat },
+    PrivateKey { id: Uuid, format: KeyFormat },
+}
+
+impl ExportTarget {
+    fn command(&self) -> &'static str {
+        match self {
+            Self::Secret { .. } => "secret.export",
+            Self::Wallet(_) => "wallet.export",
+            Self::WalletAccount { .. } => "wallet.account.export",
+            Self::PrivateKey { .. } => "private-key.export",
+        }
+    }
+
+    async fn submit(
+        &self,
+        auth: &ResolvedAuth,
+        command: &'static str,
+        target_public_key: String,
+    ) -> Result<Value> {
         let submitted = match self {
             Self::Secret { id, context } => {
                 submit_activity(
                     auth,
-                    SECRET_EXPORT,
+                    command,
                     "export_secrets",
                     "ACTIVITY_TYPE_EXPORT_SECRETS",
                     &ExportSecretsIntent {
@@ -55,8 +130,48 @@ impl ExportTarget {
                             secret_id: id.to_string(),
                             target_public_key,
                             encryption_suite: TransportEncryptionSuite::EnclaveEncryptV1,
-                            request_context: context,
+                            request_context: context.clone(),
                         }],
+                    },
+                )
+                .await?
+            }
+            Self::Wallet(id) => {
+                submit_activity(
+                    auth,
+                    command,
+                    "export_wallet",
+                    "ACTIVITY_TYPE_EXPORT_WALLET",
+                    &ExportWalletIntent {
+                        wallet_id: id.to_string(),
+                        target_public_key,
+                        language: None,
+                    },
+                )
+                .await?
+            }
+            Self::WalletAccount { address, format: _ } => {
+                submit_activity(
+                    auth,
+                    command,
+                    "export_wallet_account",
+                    "ACTIVITY_TYPE_EXPORT_WALLET_ACCOUNT",
+                    &ExportWalletAccountIntent {
+                        address: address.clone(),
+                        target_public_key,
+                    },
+                )
+                .await?
+            }
+            Self::PrivateKey { id, format: _ } => {
+                submit_activity(
+                    auth,
+                    command,
+                    "export_private_key",
+                    "ACTIVITY_TYPE_EXPORT_PRIVATE_KEY",
+                    &ExportPrivateKeyIntent {
+                        private_key_id: id.to_string(),
+                        target_public_key,
                     },
                 )
                 .await?
@@ -66,26 +181,43 @@ impl ExportTarget {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Resource {
-    Secret(Uuid),
+impl Display for ExportTarget {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Secret { id, context: _ } => write!(f, "secret {id}"),
+            Self::Wallet(id) => write!(f, "wallet {id}"),
+            Self::WalletAccount { address, format: _ } => write!(f, "wallet account {address}"),
+            Self::PrivateKey { id, format: _ } => write!(f, "private key {id}"),
+        }
+    }
 }
 
-impl Resource {
-    fn command(self) -> &'static str {
+impl ExportTarget {
+    fn noun(&self) -> &'static str {
         match self {
-            Self::Secret(_) => SECRET_EXPORT,
+            Self::Secret { .. } => "secret",
+            Self::Wallet(_) => "wallet",
+            Self::WalletAccount { .. } => "wallet account",
+            Self::PrivateKey { .. } => "private key",
         }
     }
 
-    fn pending_path(self, dir: &Path) -> PathBuf {
-        match self {
-            Self::Secret(id) => dir.join(format!("{id}.json")),
-        }
+    fn pending_path(&self, dir: &Path) -> PathBuf {
+        let file = match self {
+            Self::Secret { id, context: _ } => format!("{id}.json"),
+            Self::Wallet(id) => format!("wallet-{id}.json"),
+            // Addresses are chain-specific strings, so hash them into a safe file name.
+            Self::WalletAccount { address, format: _ } => format!(
+                "wallet-account-{}.json",
+                hex::encode(Sha256::digest(address.as_bytes()))
+            ),
+            Self::PrivateKey { id, format: _ } => format!("private-key-{id}.json"),
+        };
+        dir.join(file)
     }
 
     /// Builds the export result while retaining ciphertext for decryption.
-    fn record_data(self, response: Value) -> Value {
+    fn record_data(&self, response: Value) -> Value {
         let activity = &response["activity"];
         let activity = json!({
             "id": activity["id"],
@@ -94,33 +226,58 @@ impl Resource {
             "result": activity["result"],
         });
         match self {
-            Self::Secret(id) => json!({"secretId": id, "activity": activity}),
+            Self::Secret { id, context: _ } => json!({"secretId": id, "activity": activity}),
+            Self::Wallet(id) => json!({"walletId": id, "activity": activity}),
+            Self::WalletAccount { address, format: _ } => {
+                json!({"address": address, "activity": activity})
+            }
+            Self::PrivateKey { id, format: _ } => {
+                json!({"privateKeyId": id, "activity": activity})
+            }
         }
     }
 
     fn decrypt(
-        self,
+        &self,
         mut recipient: ExportClient,
         record: &OperationOutput,
         org_id: Uuid,
     ) -> Result<Zeroizing<String>> {
+        let result = &record.data()["activity"]["result"];
+        let bundle = |key: &str| {
+            result[key]["exportBundle"].as_str().ok_or_else(|| {
+                ActivityError::new(
+                    ActivityErrorKind::MalformedResponse,
+                    format!("{key} did not contain an export bundle"),
+                )
+            })
+        };
+        let org_id = org_id.to_string();
         let value = match self {
-            Self::Secret(_) => {
-                let bundle =
-                    record.data()["activity"]["result"]["exportSecretsResult"]["secretPayloads"]
-                        .as_array()
-                        .and_then(|payloads| match payloads.as_slice() {
-                            [Value::String(bundle)] => Some(bundle.as_str()),
-                            _ => None,
-                        })
-                        .ok_or_else(|| {
-                            ActivityError::new(
-                                ActivityErrorKind::MalformedResponse,
-                                "export result did not contain exactly one payload",
-                            )
-                        })?;
-                recipient.decrypt_secret(bundle, org_id.to_string())?
+            Self::Secret { .. } => {
+                let bundle = result["exportSecretsResult"]["secretPayloads"]
+                    .as_array()
+                    .and_then(|payloads| match payloads.as_slice() {
+                        [Value::String(bundle)] => Some(bundle.as_str()),
+                        _ => None,
+                    })
+                    .ok_or_else(|| {
+                        ActivityError::new(
+                            ActivityErrorKind::MalformedResponse,
+                            "export result did not contain exactly one payload",
+                        )
+                    })?;
+                recipient.decrypt_secret(bundle, org_id)?
             }
+            Self::Wallet(_) => {
+                recipient.decrypt_wallet_mnemonic_phrase(bundle("exportWalletResult")?, org_id)?
+            }
+            Self::WalletAccount { address: _, format } => format.encode(
+                recipient.decrypt_private_key(bundle("exportWalletAccountResult")?, org_id)?,
+            )?,
+            Self::PrivateKey { id: _, format } => format.encode(
+                recipient.decrypt_private_key(bundle("exportPrivateKeyResult")?, org_id)?,
+            )?,
         };
         if value.is_empty() {
             return Err(ActivityError::new(
@@ -158,6 +315,8 @@ impl Binding {
     }
 }
 
+/// Version 1 files record a secret export in `secretId`; version 2 files
+/// record any other export in `export`.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PendingExport {
@@ -165,7 +324,10 @@ struct PendingExport {
     organization_id: Uuid,
     api_base_url: String,
     api_public_key: String,
-    secret_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secret_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    export: Option<String>,
     activity_id: String,
     target_public_key: String,
     key_material: Zeroizing<String>,
@@ -187,13 +349,22 @@ impl PendingExport {
                 error,
             )
         })?;
-        if state.version != 1 {
-            return Err(InvalidInput(format!(
-                "pending export state {} has unsupported version {}",
-                path.display(),
-                state.version
-            ))
-            .into());
+        match (state.version, &state.secret_id, &state.export) {
+            (1, Some(_), None) | (2, None, Some(_)) => {}
+            (1 | 2, _, _) => {
+                return Err(InvalidInput(format!(
+                    "pending export state {} is malformed; delete it to start over",
+                    path.display()
+                ))
+                .into());
+            }
+            (version, _, _) => {
+                return Err(InvalidInput(format!(
+                    "pending export state {} has unsupported version {version}",
+                    path.display()
+                ))
+                .into());
+            }
         }
         let mismatch: Option<(&str, &dyn Display, &dyn Display)> =
             if state.organization_id != binding.organization_id {
@@ -219,15 +390,15 @@ impl PendingExport {
         Ok(Some(state))
     }
 
-    async fn create(&self, path: &Path) -> Result<()> {
+    async fn create(&self, path: &Path, noun: &str) -> Result<()> {
         if let Some(parent) = path.parent() {
             secure_create_dir_all(parent).await?;
         }
         let bytes = Zeroizing::new(to_vec(self)?);
         secure_create(path, &bytes).await.map_err(|error| match error {
-            SecureCreateError::Exists => InvalidInput(
-                "another export of this secret is already pending; run the command again to continue it".into(),
-            )
+            SecureCreateError::Exists => InvalidInput(format!(
+                "another export of this {noun} is already pending; run the command again to continue it"
+            ))
             .into(),
             SecureCreateError::Io(error) => Error::new(error).context("write pending export state"),
         })
@@ -278,12 +449,12 @@ pub(crate) async fn export_value(
     auth: &ResolvedAuth,
     target: ExportTarget,
 ) -> Result<Exported> {
-    let resource = target.resource();
-    let path = resource.pending_path(pending_dir);
+    let command = target.command();
+    let path = target.pending_path(pending_dir);
 
     if let Some(state) = PendingExport::load(&path, &binding).await? {
         let fetched = query_activity(auth, &state.activity_id).await?;
-        let record = match observed(resource.command(), resource.record_data(fetched)) {
+        let record = match observed(command, target.record_data(fetched)) {
             Ok(record) => record,
             Err(error) => {
                 if let Err(remove_error) = remove(&path).await {
@@ -293,10 +464,10 @@ pub(crate) async fn export_value(
             }
         };
         if record.is_pending() {
-            return Ok(Exported::Pending(pending(resource, record)));
+            return Ok(Exported::Pending(pending(command, record)));
         }
         let recipient = state.recipient(&path, quorum)?;
-        let value = resource
+        let value = target
             .decrypt(recipient, &record, auth.org_id)
             .with_context(|| {
                 format!(
@@ -315,8 +486,10 @@ pub(crate) async fn export_value(
     OsRng.fill_bytes(&mut *ikm);
     let recipient = ExportClient::dangerous_from_bytes(*ikm, quorum)?;
     let target_public_key = recipient.target_public_key()?;
-    let submitted = target.submit(auth, target_public_key.clone()).await?;
-    let record = OperationOutput::result(resource.command(), resource.record_data(submitted));
+    let submitted = target
+        .submit(auth, command, target_public_key.clone())
+        .await?;
+    let record = OperationOutput::result(command, target.record_data(submitted));
     if record.is_pending() {
         let activity_id = record.data()["activity"]["id"]
             .as_str()
@@ -327,31 +500,145 @@ pub(crate) async fn export_value(
                     "pending export has no activity id",
                 )
             })?;
-        let Resource::Secret(secret_id) = resource;
+        let (version, secret_id, export) = match &target {
+            ExportTarget::Secret { id, context: _ } => (1, Some(*id), None),
+            ExportTarget::Wallet(_)
+            | ExportTarget::WalletAccount { .. }
+            | ExportTarget::PrivateKey { .. } => (2, None, Some(target.to_string())),
+        };
         let state = PendingExport {
-            version: 1,
+            version,
             organization_id: binding.organization_id,
             api_base_url: binding.api_base_url,
             api_public_key: binding.api_public_key,
             secret_id,
+            export,
             target_public_key,
             key_material: Zeroizing::new(hex::encode(ikm.as_slice())),
             activity_id,
         };
-        state.create(&path).await.with_context(|| {
+        state.create(&path, target.noun()).await.with_context(|| {
             format!(
                 "save the recovery key for export activity {}; that export cannot be finished, so reject it and run a new export",
                 state.activity_id
             )
         })?;
-        return Ok(Exported::Pending(pending(resource, record)));
+        return Ok(Exported::Pending(pending(command, record)));
     }
-    let value = resource.decrypt(recipient, &record, auth.org_id)?;
+    let value = target.decrypt(recipient, &record, auth.org_id)?;
     Ok(Exported::Decrypted {
         record,
         value,
         consumed: None,
     })
+}
+
+/// Exports `target` and delivers its value to the new file `out`, or to the
+/// command output when `out` is absent.
+pub(crate) async fn export(
+    auth: &ResolvedAuth,
+    quorum: &QuorumPublicKey,
+    target: ExportTarget,
+    out: Option<PathBuf>,
+) -> Result<SecretOutput> {
+    let command = target.command();
+    let binding = Binding::of(auth);
+    let pending_dir = binding.pending_dir(&state_dir()?);
+    match export_value(&pending_dir, quorum, binding, auth, target).await? {
+        Exported::Decrypted {
+            record,
+            value,
+            consumed,
+        } => {
+            let delivered = deliver(command, record, value, out).await?;
+            if let Some(path) = consumed {
+                remove(&path).await?;
+            }
+            Ok(delivered)
+        }
+        Exported::Pending(record) => Ok(record.into()),
+    }
+}
+
+async fn deliver(
+    command: &'static str,
+    record: OperationOutput,
+    value: Zeroizing<String>,
+    out: Option<PathBuf>,
+) -> Result<SecretOutput> {
+    let mut data = record.into_data();
+    strip_result(&mut data);
+    match out {
+        Some(path) => {
+            secure_create(&path, value.as_bytes())
+                .await
+                .map_err(|error| match error {
+                    SecureCreateError::Exists => Error::new(InvalidInput(format!(
+                        "refusing to overwrite {}",
+                        path.display()
+                    ))),
+                    SecureCreateError::Io(error) => {
+                        Error::new(error).context(format!("write {}", path.display()))
+                    }
+                })?;
+            data["out"] = path.to_string_lossy().into();
+            Ok(OperationOutput::result(command, data).into())
+        }
+        None => {
+            data["value"] = value.as_str().into();
+            Ok(SecretOutput {
+                record: OperationOutput::result(command, data),
+                plain: Some(value),
+            })
+        }
+    }
+}
+
+/// Refuses an `--out` path that already exists, before any request is made.
+pub(crate) fn new_out_file(out: Option<PathBuf>) -> Result<Option<PathBuf>> {
+    if let Some(path) = &out
+        && symlink_metadata(path).is_ok()
+    {
+        return Err(InvalidInput(format!("refusing to overwrite {}", path.display())).into());
+    }
+    Ok(out)
+}
+
+/// A command record whose human rendering is a bare decrypted value when one
+/// is present.
+pub struct SecretOutput {
+    pub(crate) record: OperationOutput,
+    pub(crate) plain: Option<Zeroizing<String>>,
+}
+
+impl From<OperationOutput> for SecretOutput {
+    fn from(record: OperationOutput) -> Self {
+        Self {
+            record,
+            plain: None,
+        }
+    }
+}
+
+impl Drop for SecretOutput {
+    fn drop(&mut self) {
+        self.record.zeroize_data();
+    }
+}
+
+impl Serialize for SecretOutput {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.record.serialize(serializer)
+    }
+}
+
+impl Display for SecretOutput {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match &self.plain {
+            Some(value) => f.write_str(value),
+            None => self.record.fmt(f),
+        }
+    }
 }
 
 pub(crate) async fn remove(path: &Path) -> Result<()> {
@@ -362,15 +649,15 @@ pub(crate) async fn remove(path: &Path) -> Result<()> {
     }
 }
 
-fn pending(resource: Resource, record: OperationOutput) -> OperationOutput {
+fn pending(command: &'static str, record: OperationOutput) -> OperationOutput {
     let mut data = record.into_data();
     strip_result(&mut data);
     data["nextStep"] = NEXT_STEP.into();
-    OperationOutput::result(resource.command(), data)
+    OperationOutput::result(command, data)
 }
 
 /// Removes ciphertext from command output.
-pub(crate) fn strip_result(data: &mut Value) {
+fn strip_result(data: &mut Value) {
     if let Some(activity) = data["activity"].as_object_mut() {
         activity.remove("result");
     }

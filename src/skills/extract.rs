@@ -154,6 +154,9 @@ fn classify<'a>(name: &str, public_key: &'a str) -> Word<'a> {
         "BODY" => Cow::Owned(format!(r#"{{"organizationId": "{UUID_FIXTURE}"}}"#)),
         "API_TOKEN" | "NEW_API_TOKEN" | "TOKEN" => Cow::Borrowed("fixture-value"),
         _ if name.starts_with("ACTIVITY_TYPE_") => return Word::Unknown,
+        _ if name.starts_with("CURVE_") || name.starts_with("ADDRESS_FORMAT_") => {
+            return Word::Literal;
+        }
         _ if name.ends_with("_PUBLIC_KEY") => Cow::Borrowed(public_key),
         _ if name.ends_with("DIR") => Cow::Borrowed("fixture-dir"),
         _ if name.ends_with("_ID") || name.ends_with("_UUID") || name.ends_with("_TAG") => {

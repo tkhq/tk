@@ -5,6 +5,7 @@ mod cli;
 mod errors;
 mod export;
 mod gpg;
+mod import;
 mod keygen;
 mod logging;
 mod operations;

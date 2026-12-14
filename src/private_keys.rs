@@ -1,16 +1,25 @@
+use std::path::PathBuf;
+
 use anyhow::Result;
 use clap::Subcommand;
 use serde_json::to_value;
 use turnkey_client::generated::{
-    GetPrivateKeyRequest, GetPrivateKeysRequest, immutable::activity::v1::CreatePrivateKeysIntentV2,
+    GetPrivateKeyRequest, GetPrivateKeysRequest,
+    immutable::{
+        activity::v1::CreatePrivateKeysIntentV2,
+        common::v1::{AddressFormat, Curve},
+    },
 };
 use uuid::Uuid;
 
 use crate::{
     auth::{ResolvedAuth, build_turnkey_client},
     errors::MissingResource,
+    export::{ExportTarget, KeyFormat, SecretOutput, export, new_out_file},
+    import::{ImportTarget, import, parse_enum},
     operations::{OperationOutput, submit_activity},
     resources::BodyArgs,
+    secrets::input::{quorum_for, read_value},
 };
 
 #[derive(Debug, Subcommand)]
@@ -25,44 +34,124 @@ pub enum PrivateKeyCommand {
     },
     /// Create private keys from a `CreatePrivateKeysIntentV2` parameters object.
     Create(BodyArgs),
+    /// Export a private key.
+    Export {
+        /// Private key ID.
+        #[arg(long)]
+        id: Uuid,
+        /// Encoding of the exported key.
+        #[arg(long, value_enum, default_value_t)]
+        key_format: KeyFormat,
+        /// Write the key to this new file (0600) instead of stdout.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Import a private key, read from a file, stdin, or a prompt.
+    ///
+    /// The key is encrypted locally; only ciphertext is sent.
+    Import {
+        /// Name of the new private key.
+        #[arg(long)]
+        name: String,
+        /// Curve of the key, such as `CURVE_SECP256K1`.
+        #[arg(long, value_parser = parse_enum::<Curve>)]
+        curve: Curve,
+        /// Address format to derive, such as `ADDRESS_FORMAT_ETHEREUM`.
+        #[arg(long = "address-format", value_parser = parse_enum::<AddressFormat>)]
+        address_formats: Vec<AddressFormat>,
+        /// Encoding of the key being imported.
+        #[arg(long, value_enum, default_value_t)]
+        key_format: KeyFormat,
+        /// File holding the key.
+        #[arg(long)]
+        from_file: Option<PathBuf>,
+        /// Approved init-import activity to continue instead of starting a new one.
+        #[arg(long)]
+        init_activity_id: Option<String>,
+    },
 }
 
 pub enum PreparedPrivateKeyCommand {
     List,
     Get(Uuid),
     Create(CreatePrivateKeysIntentV2),
+    Export {
+        target: ExportTarget,
+        out: Option<PathBuf>,
+    },
+    Import {
+        target: ImportTarget,
+        init_activity_id: Option<String>,
+    },
 }
 
 impl PrivateKeyCommand {
-    pub fn prepare(self) -> Result<PreparedPrivateKeyCommand> {
+    pub fn prepare(self, non_interactive: bool) -> Result<PreparedPrivateKeyCommand> {
         Ok(match self {
             Self::List => PreparedPrivateKeyCommand::List,
             Self::Get { id } => PreparedPrivateKeyCommand::Get(id),
             Self::Create(input) => PreparedPrivateKeyCommand::Create(input.parse()?),
+            Self::Export {
+                id,
+                key_format,
+                out,
+            } => PreparedPrivateKeyCommand::Export {
+                target: ExportTarget::PrivateKey {
+                    id,
+                    format: key_format,
+                },
+                out: new_out_file(out)?,
+            },
+            Self::Import {
+                name,
+                curve,
+                address_formats,
+                key_format,
+                from_file,
+                init_activity_id,
+            } => {
+                let text = read_value(from_file.as_deref(), non_interactive)?;
+                PreparedPrivateKeyCommand::Import {
+                    target: ImportTarget::PrivateKey {
+                        name,
+                        curve,
+                        address_formats,
+                        key: key_format.decode(&text)?,
+                    },
+                    init_activity_id,
+                }
+            }
         })
     }
 }
 
 impl PreparedPrivateKeyCommand {
-    pub async fn run(self, auth: ResolvedAuth) -> Result<OperationOutput> {
+    pub async fn run(self, auth: ResolvedAuth) -> Result<SecretOutput> {
         match self {
-            Self::Create(params) => {
-                submit_activity(
-                    &auth,
-                    "private-key.create",
-                    "create_private_keys",
-                    "ACTIVITY_TYPE_CREATE_PRIVATE_KEYS_V2",
-                    &params,
-                )
-                .await
+            Self::Export { target, out } => {
+                let quorum = quorum_for(auth.api_base_url.as_str())?;
+                export(&auth, &quorum, target, out).await
             }
+            Self::Import {
+                target,
+                init_activity_id,
+            } => import(auth, target, init_activity_id).await.map(Into::into),
+            Self::Create(params) => submit_activity(
+                &auth,
+                "private-key.create",
+                "create_private_keys",
+                "ACTIVITY_TYPE_CREATE_PRIVATE_KEYS_V2",
+                &params,
+            )
+            .await
+            .map(Into::into),
             Self::List => {
                 let organization_id = auth.org_id.to_string();
                 let client = build_turnkey_client(auth.stamper, &auth.api_base_url)?;
                 let data = client
                     .get_private_keys(GetPrivateKeysRequest { organization_id })
                     .await?;
-                Ok(OperationOutput::result("private-key.list", to_value(data)?))
+                Ok(OperationOutput::result("private-key.list", to_value(data)?).into())
             }
             Self::Get(id) => {
                 let organization_id = auth.org_id.to_string();
@@ -76,7 +165,7 @@ impl PreparedPrivateKeyCommand {
                 if data.private_key.is_none() {
                     return Err(MissingResource::new("private key", id.to_string()).into());
                 }
-                Ok(OperationOutput::result("private-key.get", to_value(data)?))
+                Ok(OperationOutput::result("private-key.get", to_value(data)?).into())
             }
         }
     }

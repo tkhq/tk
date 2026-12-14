@@ -14,14 +14,13 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::{
-    SecretOutput,
     export::list_all,
     input::{Selector, UniqueKeyValues, quorum_for},
 };
 use crate::{
     auth::{ResolvedAuth, state_dir},
     errors::{InvalidInput, Malformed, PendingApprovals},
-    export::{Binding, ExportTarget, Exported, export_value, remove},
+    export::{Binding, ExportTarget, Exported, SecretOutput, export_value, remove},
     operations::OperationOutput,
 };
 

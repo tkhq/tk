@@ -75,6 +75,7 @@ manual_assert = "deny"
 anstyle = { version = "1.0.14", default-features = false }
 anyhow = { version = "1.0.104", default-features = false }
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+bs58 = { version = "0.5.1", default-features = false, features = ["alloc"] }
 clap = { version = "4.6.6", features = ["std", "derive", "help", "usage", "error-context", "env"], default-features = false }
 flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
 hex = { version = "0.4.3", default-features = false, features = ["std"] }

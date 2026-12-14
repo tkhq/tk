@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use anyhow::Result;
 use clap::Subcommand;
 use serde_json::{json, to_value};
@@ -14,8 +16,11 @@ use uuid::Uuid;
 use crate::{
     auth::{ResolvedAuth, build_turnkey_client},
     errors::{Malformed, MissingResource},
+    export::{ExportTarget, KeyFormat, SecretOutput, export, new_out_file},
+    import::{ImportTarget, import},
     operations::{OperationOutput, submit_activity},
     resources::BodyArgs,
+    secrets::input::{quorum_for, read_value},
 };
 
 #[derive(Debug, Subcommand)]
@@ -32,6 +37,30 @@ pub enum WalletCommand {
     Create(BodyArgs),
     /// Update a wallet from an `UpdateWalletIntent` parameters object.
     Update(BodyArgs),
+    /// Export a wallet's mnemonic.
+    Export {
+        /// Wallet ID.
+        #[arg(long)]
+        id: Uuid,
+        /// Write the mnemonic to this new file (0600) instead of stdout.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Import a wallet from its mnemonic, read from a file, stdin, or a prompt.
+    ///
+    /// The mnemonic is encrypted locally; only ciphertext is sent. The new
+    /// wallet has no accounts until `wallet account create` adds them.
+    Import {
+        /// Name of the new wallet.
+        #[arg(long)]
+        name: String,
+        /// File holding the mnemonic.
+        #[arg(long)]
+        from_file: Option<PathBuf>,
+        /// Approved init-import activity to continue instead of starting a new one.
+        #[arg(long)]
+        init_activity_id: Option<String>,
+    },
     /// Manage wallet accounts.
     Account {
         #[command(subcommand)]
@@ -55,6 +84,18 @@ pub enum AccountCommand {
     },
     /// Create accounts from a `CreateWalletAccountsIntent` parameters object.
     Create(BodyArgs),
+    /// Export one wallet account's private key.
+    Export {
+        /// Address of the account.
+        #[arg(long)]
+        address: String,
+        /// Encoding of the exported key.
+        #[arg(long, value_enum, default_value_t)]
+        key_format: KeyFormat,
+        /// Write the key to this new file (0600) instead of stdout.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -68,6 +109,14 @@ pub enum SignCommand {
 pub enum PreparedWalletCommand {
     Query(WalletQuery),
     Mutation(WalletMutation),
+    Export {
+        target: ExportTarget,
+        out: Option<PathBuf>,
+    },
+    Import {
+        target: ImportTarget,
+        init_activity_id: Option<String>,
+    },
 }
 
 pub enum WalletQuery {
@@ -96,7 +145,7 @@ pub enum WalletMutation {
 }
 
 impl WalletCommand {
-    pub fn prepare(self) -> Result<PreparedWalletCommand> {
+    pub fn prepare(self, non_interactive: bool) -> Result<PreparedWalletCommand> {
         Ok(match self {
             Self::List => PreparedWalletCommand::Query(WalletQuery::List),
             Self::Get { id } => PreparedWalletCommand::Query(WalletQuery::Get(id)),
@@ -114,6 +163,35 @@ impl WalletCommand {
                     wallet_name,
                 })
             }
+            Self::Export { id, out } => PreparedWalletCommand::Export {
+                target: ExportTarget::Wallet(id),
+                out: new_out_file(out)?,
+            },
+            Self::Import {
+                name,
+                from_file,
+                init_activity_id,
+            } => PreparedWalletCommand::Import {
+                target: ImportTarget::Wallet {
+                    name,
+                    mnemonic: read_value(from_file.as_deref(), non_interactive)?,
+                },
+                init_activity_id,
+            },
+            Self::Account {
+                command:
+                    AccountCommand::Export {
+                        address,
+                        key_format,
+                        out,
+                    },
+            } => PreparedWalletCommand::Export {
+                target: ExportTarget::WalletAccount {
+                    address,
+                    format: key_format,
+                },
+                out: new_out_file(out)?,
+            },
             Self::Account {
                 command:
                     AccountCommand::List {
@@ -155,10 +233,18 @@ impl SignCommand {
 }
 
 impl PreparedWalletCommand {
-    pub async fn run(self, auth: ResolvedAuth) -> Result<OperationOutput> {
+    pub async fn run(self, auth: ResolvedAuth) -> Result<SecretOutput> {
         match self {
-            Self::Query(query) => query.run(auth).await,
-            Self::Mutation(mutation) => mutation.run(auth).await,
+            Self::Query(query) => query.run(auth).await.map(Into::into),
+            Self::Mutation(mutation) => mutation.run(auth).await.map(Into::into),
+            Self::Export { target, out } => {
+                let quorum = quorum_for(auth.api_base_url.as_str())?;
+                export(&auth, &quorum, target, out).await
+            }
+            Self::Import {
+                target,
+                init_activity_id,
+            } => import(auth, target, init_activity_id).await.map(Into::into),
         }
     }
 }
@@ -320,7 +406,7 @@ mod tests {
         .unwrap();
         let error = parsed
             .command
-            .prepare()
+            .prepare(true)
             .err()
             .expect("prepare should have failed");
         let malformed = error

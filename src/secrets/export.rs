@@ -1,23 +1,22 @@
-//! Lists secrets, resolves names, and delivers exported secret values.
+//! Lists secrets, resolves names, and exports secret values.
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Error, Result};
+use anyhow::{Context, Result};
 use serde_json::{json, to_value};
 use turnkey_client::generated::{
     ListSecretsRequest, ListSecretsResponse, SecretMetadata, external::options::v1::Pagination,
 };
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use super::{
-    Listing, SecretOutput,
+    Listing,
     input::{SecretName, SecretRef, UniqueKeyValues, quorum_for},
 };
 use crate::{
-    auth::{ResolvedAuth, SecureCreateError, build_turnkey_client, secure_create, state_dir},
+    auth::{ResolvedAuth, build_turnkey_client},
     errors::{InvalidInput, MissingResource},
-    export::{Binding, ExportTarget, Exported, SECRET_EXPORT, export_value, remove, strip_result},
+    export::{ExportTarget, SecretOutput, export},
     operations::{OperationOutput, query},
 };
 
@@ -130,62 +129,13 @@ pub(super) async fn run(
     context: UniqueKeyValues,
 ) -> Result<SecretOutput> {
     let quorum = quorum_for(auth.api_base_url.as_str())?;
-    let state_dir = state_dir()?;
     let secret_id = match secret {
         SecretRef::Id(id) => id,
         SecretRef::Name(name) => resolve_name(&auth, name).await?,
     };
-    let binding = Binding::of(&auth);
-    let pending_dir = binding.pending_dir(&state_dir);
     let target = ExportTarget::Secret {
         id: secret_id,
         context: context.into(),
     };
-    match export_value(&pending_dir, &quorum, binding, &auth, target).await? {
-        Exported::Decrypted {
-            record,
-            value,
-            consumed,
-        } => {
-            let delivered = deliver(record, value, out).await?;
-            if let Some(path) = consumed {
-                remove(&path).await?;
-            }
-            Ok(delivered)
-        }
-        Exported::Pending(record) => Ok(record.into()),
-    }
-}
-
-async fn deliver(
-    record: OperationOutput,
-    value: Zeroizing<String>,
-    out: Option<PathBuf>,
-) -> Result<SecretOutput> {
-    let mut data = record.into_data();
-    strip_result(&mut data);
-    match out {
-        Some(path) => {
-            secure_create(&path, value.as_bytes())
-                .await
-                .map_err(|error| match error {
-                    SecureCreateError::Exists => Error::new(InvalidInput(format!(
-                        "refusing to overwrite {}",
-                        path.display()
-                    ))),
-                    SecureCreateError::Io(error) => {
-                        Error::new(error).context(format!("write {}", path.display()))
-                    }
-                })?;
-            data["out"] = path.to_string_lossy().into();
-            Ok(OperationOutput::result(SECRET_EXPORT, data).into())
-        }
-        None => {
-            data["value"] = value.as_str().into();
-            Ok(SecretOutput {
-                record: OperationOutput::result(SECRET_EXPORT, data),
-                plain: Some(value),
-            })
-        }
-    }
+    export(&auth, &quorum, target, out).await
 }
