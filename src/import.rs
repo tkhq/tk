@@ -15,6 +15,7 @@ use turnkey_client::generated::{
     },
 };
 use turnkey_enclave_encrypt::client::ImportClient;
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -59,7 +60,7 @@ pub(crate) fn parse_enum<T: DeserializeOwned>(raw: &str) -> Result<T, String> {
 pub(crate) async fn import(
     auth: ResolvedAuth,
     target: ImportTarget,
-    init_activity_id: Option<String>,
+    init_activity_id: Option<Uuid>,
 ) -> Result<OperationOutput> {
     let quorum = quorum_for(auth.api_base_url.as_str())?;
     let command = target.command();
@@ -88,7 +89,7 @@ pub(crate) async fn import(
         ),
     };
     let init = match init_activity_id {
-        Some(id) => observed(command, query_activity(&auth, &id).await?)?,
+        Some(id) => observed(command, query_activity(&auth, &id.to_string()).await?)?,
         None => match &target {
             ImportTarget::Wallet { .. } => {
                 submit_activity(

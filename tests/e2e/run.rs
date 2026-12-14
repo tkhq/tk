@@ -256,7 +256,8 @@ impl Run {
     }
 
     /// Admin key scoped to the parent organization.
-    fn parent(&self) -> Command {
+    /// Targets the parent organization, for commands that only it can run.
+    pub(crate) fn parent(&self) -> Command {
         Self::with_bundle(
             self.cli(),
             &self.config.organization_id.to_string(),
@@ -965,10 +966,17 @@ impl Run {
         }
     }
 
-    // Deletes the sub-organization, re-submitting server-side failures.
-    fn delete_sub_organization(&self, sub_org: &str) {
+    /// Deletes a sub-organization rooted by the admin key, re-submitting server-side failures.
+    pub(crate) fn delete_sub_organization(&self, sub_org: &str) {
         self.submit_activity_as(
-            &|| self.admin(),
+            &|| {
+                Self::with_bundle(
+                    self.cli(),
+                    sub_org,
+                    &self.config.public_key,
+                    &self.config.private_key.0,
+                )
+            },
             "/public/v1/submit/delete_sub_organization",
             "ACTIVITY_TYPE_DELETE_SUB_ORGANIZATION",
             sub_org,

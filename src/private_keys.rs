@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Subcommand;
 use serde_json::to_value;
 use turnkey_client::generated::{
-    GetPrivateKeyRequest, GetPrivateKeysRequest,
+    GetPrivateKeyRequest, GetPrivateKeyResponse, GetPrivateKeysRequest,
     immutable::{
         activity::v1::CreatePrivateKeysIntentV2,
         common::v1::{AddressFormat, Curve},
@@ -17,7 +17,7 @@ use crate::{
     errors::MissingResource,
     export::{ExportTarget, KeyFormat, SecretOutput, export, new_out_file},
     import::{ImportTarget, import, parse_enum},
-    operations::{OperationOutput, submit_activity},
+    operations::{OperationOutput, query, submit_activity},
     resources::BodyArgs,
     secrets::input::{quorum_for, read_value},
 };
@@ -67,7 +67,7 @@ pub enum PrivateKeyCommand {
         from_file: Option<PathBuf>,
         /// Approved init-import activity to continue instead of starting a new one.
         #[arg(long)]
-        init_activity_id: Option<String>,
+        init_activity_id: Option<Uuid>,
     },
 }
 
@@ -81,7 +81,7 @@ pub enum PreparedPrivateKeyCommand {
     },
     Import {
         target: ImportTarget,
-        init_activity_id: Option<String>,
+        init_activity_id: Option<Uuid>,
     },
 }
 
@@ -110,7 +110,8 @@ impl PrivateKeyCommand {
                 from_file,
                 init_activity_id,
             } => {
-                let text = read_value(from_file.as_deref(), non_interactive)?;
+                let curve = key_format.curve(curve)?;
+                let text = read_value(from_file.as_deref(), non_interactive, "Private key: ")?;
                 PreparedPrivateKeyCommand::Import {
                     target: ImportTarget::PrivateKey {
                         name,
@@ -130,6 +131,24 @@ impl PreparedPrivateKeyCommand {
         match self {
             Self::Export { target, out } => {
                 let quorum = quorum_for(auth.api_base_url.as_str())?;
+                if let ExportTarget::PrivateKey {
+                    id,
+                    format: format @ KeyFormat::Solana,
+                } = &target
+                {
+                    let GetPrivateKeyResponse { private_key } = query(
+                        "/public/v1/query/get_private_key",
+                        &GetPrivateKeyRequest {
+                            organization_id: auth.org_id.to_string(),
+                            private_key_id: id.to_string(),
+                        },
+                        &auth,
+                    )
+                    .await?;
+                    let private_key = private_key
+                        .ok_or_else(|| MissingResource::new("private key", id.to_string()))?;
+                    format.curve(private_key.curve)?;
+                }
                 export(&auth, &quorum, target, out).await
             }
             Self::Import {

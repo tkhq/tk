@@ -154,6 +154,7 @@ impl Selector {
 pub(crate) fn read_value(
     from_file: Option<&Path>,
     non_interactive: bool,
+    prompt: &str,
 ) -> Result<Zeroizing<String>> {
     if let Some(path) = from_file {
         let mut bytes = Zeroizing::new(Vec::new());
@@ -176,7 +177,7 @@ pub(crate) fn read_value(
     if non_interactive {
         return Err(MissingRequiredInput::new("--from-file").into());
     }
-    let mut value = Zeroizing::new(rpassword::prompt_password("Secret value: ")?);
+    let mut value = Zeroizing::new(rpassword::prompt_password(prompt)?);
     normalize(take(&mut *value).into_bytes())
 }
 

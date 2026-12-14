@@ -90,6 +90,7 @@ All signing, including the raw-payload signatures behind `tk ssh` and
 | `tk wallet import` | `ACTIVITY_TYPE_INIT_IMPORT_WALLET`, `ACTIVITY_TYPE_IMPORT_WALLET` | `WALLET` |
 | `tk private-key export` | `ACTIVITY_TYPE_EXPORT_PRIVATE_KEY` | `PRIVATE_KEY` |
 | `tk private-key import` | `ACTIVITY_TYPE_INIT_IMPORT_PRIVATE_KEY`, `ACTIVITY_TYPE_IMPORT_PRIVATE_KEY` | `PRIVATE_KEY` |
+| `tk organization create` | `ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V8` | `ORGANIZATION` |
 | `tk ssh agent`, `tk gpg sign`, `tk sign payload` | `ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2` | `PRIVATE_KEY` |
 
 ## Defaults that surprise

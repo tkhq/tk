@@ -165,7 +165,7 @@ impl SecretCommand {
                 properties,
             } => {
                 let properties = UniqueKeyValues::parse(properties, "--property")?;
-                let value = read_value(from_file.as_deref(), non_interactive)?;
+                let value = read_value(from_file.as_deref(), non_interactive, "Secret value: ")?;
                 PreparedSecret::Import {
                     name,
                     value,

@@ -9,6 +9,7 @@ mod import;
 mod keygen;
 mod logging;
 mod operations;
+mod organizations;
 mod outcome;
 mod output;
 mod private_keys;

@@ -1,7 +1,7 @@
 # Resources
 
-Manage users, policies, API keys, wallets, and private keys, and export and
-import key material. Create and update commands take the request's parameters
+Manage users, policies, API keys, wallets, private keys, and
+sub-organizations, and export and import key material. Create and update commands take the request's parameters
 object as `--input-json JSON` or `--input-file PATH` (`-` for stdin), without
 organization ID or activity envelope.
 
@@ -124,6 +124,20 @@ tk private-key create --input-json '{"privateKeys": [{
 }]}'
 ```
 
+## Sub-organizations
+
+```bash
+# Run as the parent organization; the root users' keys sign in to the new one.
+tk organization create --input-json '{
+  "subOrganizationName": "team",
+  "rootUsers": [{"userName": "root", "apiKeys": [{"apiKeyName": "root", "publicKey": "02…", "curveType": "API_KEY_CURVE_P256"}], "authenticators": [], "oauthProviders": []}],
+  "rootQuorumThreshold": 1
+}'
+```
+
+The record's `subOrganizationId` is the new organization; pass it to `tk
+profile create --organization-id` with one of its root users' keys.
+
 ## Export and import
 
 ```bash
@@ -140,7 +154,9 @@ tk private-key import --name hot --curve CURVE_SECP256K1 \
 
 Exports encrypt to a one-time key and verify the enclave's signature before
 decrypting; the plaintext is never logged and `--out` refuses an existing
-file. An export that goes `pending` saves its key under the state directory,
+file. `--key-format solana` exits `invalid_input`, before any export is
+submitted, unless the key is `CURVE_ED25519` and an account is addressed by its
+Solana address. An export that goes `pending` saves its key under the state directory,
 and running the same command after approval finishes it. An import whose
 init activity goes `pending` returns that activity; after approval, run the
 same import again with `--init-activity-id ACTIVITY_ID`. An imported wallet

@@ -59,7 +59,7 @@ pub enum WalletCommand {
         from_file: Option<PathBuf>,
         /// Approved init-import activity to continue instead of starting a new one.
         #[arg(long)]
-        init_activity_id: Option<String>,
+        init_activity_id: Option<Uuid>,
     },
     /// Manage wallet accounts.
     Account {
@@ -115,7 +115,7 @@ pub enum PreparedWalletCommand {
     },
     Import {
         target: ImportTarget,
-        init_activity_id: Option<String>,
+        init_activity_id: Option<Uuid>,
     },
 }
 
@@ -174,7 +174,7 @@ impl WalletCommand {
             } => PreparedWalletCommand::Import {
                 target: ImportTarget::Wallet {
                     name,
-                    mnemonic: read_value(from_file.as_deref(), non_interactive)?,
+                    mnemonic: read_value(from_file.as_deref(), non_interactive, "Mnemonic: ")?,
                 },
                 init_activity_id,
             },
@@ -187,7 +187,7 @@ impl WalletCommand {
                     },
             } => PreparedWalletCommand::Export {
                 target: ExportTarget::WalletAccount {
-                    address,
+                    address: key_format.account_address(address)?,
                     format: key_format,
                 },
                 out: new_out_file(out)?,

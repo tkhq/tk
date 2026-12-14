@@ -49,6 +49,16 @@ fn private_key_create_list_and_get() {
     assert_eq!(got["data"]["privateKey"]["privateKeyId"], private_key_id);
     assert_eq!(got["data"]["privateKey"]["privateKeyName"], name);
     assert_eq!(got["data"]["privateKey"]["curve"], "CURVE_SECP256K1");
+
+    let refused = run.err(run.admin().args([
+        "private-key",
+        "export",
+        "--id",
+        &private_key_id,
+        "--key-format",
+        "solana",
+    ]));
+    assert_eq!(refused["code"], "invalid_input", "{refused}");
 }
 
 #[test]

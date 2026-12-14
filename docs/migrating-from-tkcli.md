@@ -48,7 +48,7 @@ key is deleted from Turnkey. Only P-256 keys carry over; for a `secp256k1` or
 | `raw sign` | `tk sign payload` |
 | `ethereum transaction` | `tk sign transaction` |
 | `request` | `tk request`; `--no-post` is `--stamp-only` |
-| `organizations create` | `tk request` with `/public/v1/submit/create_sub_organization` |
+| `organizations create` | `tk organization create` |
 | `curves list`, `address-formats list`, `transaction-types list` | none: pass the API's enum names, such as `CURVE_SECP256K1` |
 | `version` | `tk --version` |
 
@@ -57,7 +57,7 @@ key is deleted from Turnkey. Only P-256 keys carry over; for a `secp256k1` or
 | `--key-name`, `-k` | `--profile` or `TK_PROFILE` |
 | `--organization` | `--organization-id`, or the profile's organization |
 | `--host` | `--api-base-url` |
-| `--output` | `--message-format` |
+| `--output` | `--message-format`; there is no YAML, so pipe JSON through `yq` |
 | `--keys-folder`, `--encryption-keys-folder` | none: credentials live under `~/.config/turnkey/tk/` |
 
 ## Export and import

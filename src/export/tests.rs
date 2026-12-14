@@ -97,3 +97,49 @@ async fn state_written_against_another_endpoint_is_refused() {
         )
     );
 }
+
+#[test]
+fn solana_encoding_is_refused_for_other_curves_and_addresses() {
+    let invalid = |error: Error| error.downcast::<InvalidInput>().unwrap().0;
+    assert_eq!(
+        KeyFormat::Solana.curve(Curve::Ed25519).unwrap(),
+        Curve::Ed25519
+    );
+    assert_eq!(
+        KeyFormat::Hexadecimal.curve(Curve::Secp256k1).unwrap(),
+        Curve::Secp256k1
+    );
+    assert_eq!(
+        invalid(KeyFormat::Solana.curve(Curve::Secp256k1).unwrap_err()),
+        "--key-format solana needs a CURVE_ED25519 key, not CURVE_SECP256K1"
+    );
+
+    let seed = Zeroizing::new(vec![7u8; 32]);
+    let public = Ed25519Keypair::from_seed(&[7u8; 32]).public.0;
+    let address = bs58::encode(public).into_string();
+    assert_eq!(
+        KeyFormat::Solana.account_address(address.clone()).unwrap(),
+        address
+    );
+    let ethereum = "0x00000000219ab540356cBB839Cbe05303d7705Fa";
+    assert_eq!(
+        invalid(
+            KeyFormat::Solana
+                .account_address(ethereum.into())
+                .unwrap_err()
+        ),
+        format!("{ethereum} is not a Solana address; export it with --key-format hexadecimal")
+    );
+    assert_eq!(
+        *KeyFormat::Solana
+            .encode(seed.clone(), Some(&address))
+            .unwrap(),
+        bs58::encode([[7u8; 32], public].concat()).into_string()
+    );
+    let other = bs58::encode([1u8; 32]).into_string();
+    KeyFormat::Solana
+        .encode(seed, Some(&other))
+        .unwrap_err()
+        .downcast::<ActivityError>()
+        .unwrap();
+}

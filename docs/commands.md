@@ -43,6 +43,7 @@ Subcommands:
 - [`tk api-key`](#tk-api-key): Manage registered API credentials
 - [`tk wallet`](#tk-wallet): Manage wallets and accounts
 - [`tk sign`](#tk-sign): Sign payloads and serialized transactions
+- [`tk organization`](#tk-organization): Create sub-organizations
 - [`tk private-key`](#tk-private-key): Manage private keys
 - [`tk secret`](#tk-secret): Manage encrypted secrets
 - [`tk session`](#tk-session): Rotate short-lived credentials for agent profiles
@@ -896,6 +897,35 @@ Sign an already serialized transaction; does not broadcast
 
 ```
 tk sign transaction [OPTIONS] <--input-json <INPUT_JSON>|--input-file <INPUT_FILE>>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--input-json <INPUT_JSON>` |  | Inline JSON parameters (no activity envelope) |
+| `--input-file <INPUT_FILE>` |  | Read JSON parameters from a file, or - for stdin |
+
+Constraints:
+
+- exactly one of `--input-json`, `--input-file`
+
+### `tk organization`
+
+Create sub-organizations
+
+```
+tk organization [OPTIONS] <COMMAND>
+```
+
+Subcommands:
+
+- [`tk organization create`](#tk-organization-create): Create a sub-organization from a `CreateSubOrganizationIntentV8` parameters object
+
+#### `tk organization create`
+
+Create a sub-organization from a `CreateSubOrganizationIntentV8` parameters object
+
+```
+tk organization create [OPTIONS] <--input-json <INPUT_JSON>|--input-file <INPUT_FILE>>
 ```
 
 | Argument | Notes | Description |

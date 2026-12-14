@@ -22,6 +22,7 @@ use turnkey_client::generated::immutable::{
         ExportPrivateKeyIntent, ExportSecretParams, ExportSecretsIntent, ExportWalletAccountIntent,
         ExportWalletIntent,
     },
+    common::v1::Curve,
     models::v1::{KeyValue, TransportEncryptionSuite},
 };
 use turnkey_enclave_encrypt::{QuorumPublicKey, client::ExportClient};
@@ -45,16 +46,53 @@ pub enum KeyFormat {
 }
 
 impl KeyFormat {
-    fn encode(self, key: Zeroizing<Vec<u8>>) -> Result<Zeroizing<String>> {
+    /// Encodes `key`; a Solana keypair whose address differs from `address` is refused.
+    fn encode(self, key: Zeroizing<Vec<u8>>, address: Option<&str>) -> Result<Zeroizing<String>> {
         match self {
             Self::Hexadecimal => Ok(Zeroizing::new(hex::encode(&*key))),
             Self::Solana => {
                 let seed = seed(&key)?;
+                let public = Ed25519Keypair::from_seed(seed).public.0;
+                if let Some(address) = address
+                    && bs58::encode(public).into_string() != address
+                {
+                    return Err(ActivityError::new(
+                        ActivityErrorKind::MalformedResponse,
+                        format!("exported key does not derive Solana address {address}"),
+                    )
+                    .into());
+                }
                 let mut keypair = Zeroizing::new([0u8; 64]);
                 keypair[..32].copy_from_slice(seed);
-                keypair[32..].copy_from_slice(&Ed25519Keypair::from_seed(seed).public.0);
+                keypair[32..].copy_from_slice(&public);
                 Ok(Zeroizing::new(bs58::encode(&*keypair).into_string()))
             }
+        }
+    }
+
+    /// Refuses a Solana encoding for an address that is not a Solana address.
+    pub(crate) fn account_address(self, address: String) -> Result<String> {
+        match self {
+            Self::Hexadecimal => Ok(address),
+            Self::Solana => match bs58::decode(&address).into_vec() {
+                Ok(public) if public.len() == 32 => Ok(address),
+                _ => Err(InvalidInput(format!(
+                    "{address} is not a Solana address; export it with --key-format hexadecimal"
+                ))
+                .into()),
+            },
+        }
+    }
+
+    /// Refuses a Solana encoding for a key on any curve but Ed25519.
+    pub(crate) fn curve(self, curve: Curve) -> Result<Curve> {
+        match (self, curve) {
+            (Self::Solana, Curve::Ed25519) | (Self::Hexadecimal, _) => Ok(curve),
+            (Self::Solana, _) => Err(InvalidInput(format!(
+                "--key-format solana needs a CURVE_ED25519 key, not {}",
+                curve.as_str_name()
+            ))
+            .into()),
         }
     }
 
@@ -272,11 +310,13 @@ impl ExportTarget {
             Self::Wallet(_) => {
                 recipient.decrypt_wallet_mnemonic_phrase(bundle("exportWalletResult")?, org_id)?
             }
-            Self::WalletAccount { address: _, format } => format.encode(
+            Self::WalletAccount { address, format } => format.encode(
                 recipient.decrypt_private_key(bundle("exportWalletAccountResult")?, org_id)?,
+                Some(address),
             )?,
             Self::PrivateKey { id: _, format } => format.encode(
                 recipient.decrypt_private_key(bundle("exportPrivateKeyResult")?, org_id)?,
+                None,
             )?,
         };
         if value.is_empty() {
@@ -549,13 +589,7 @@ pub(crate) async fn export(
             record,
             value,
             consumed,
-        } => {
-            let delivered = deliver(command, record, value, out).await?;
-            if let Some(path) = consumed {
-                remove(&path).await?;
-            }
-            Ok(delivered)
-        }
+        } => deliver(command, record, value, out, consumed).await,
         Exported::Pending(record) => Ok(record.into()),
     }
 }
@@ -565,25 +599,38 @@ async fn deliver(
     record: OperationOutput,
     value: Zeroizing<String>,
     out: Option<PathBuf>,
+    consumed: Option<PathBuf>,
 ) -> Result<SecretOutput> {
     let mut data = record.into_data();
     strip_result(&mut data);
+    if let Some(path) = &out {
+        secure_create(path, value.as_bytes())
+            .await
+            .map_err(|error| match error {
+                SecureCreateError::Exists => Error::new(InvalidInput(format!(
+                    "refusing to overwrite {}",
+                    path.display()
+                ))),
+                SecureCreateError::Io(error) => {
+                    Error::new(error).context(format!("write {}", path.display()))
+                }
+            })?;
+        data["out"] = path.to_string_lossy().into();
+    }
+    // The recovery key is removed only after the value is written, so a failed
+    // write can be retried; failing to remove it must not report a delivered value as failed.
+    if let Some(path) = consumed
+        && let Err(remove_error) = remove(&path).await
+    {
+        warn!(?remove_error, "pending export state was left behind");
+        data["nextStep"] = format!(
+            "Delete {}; it holds the key that decrypts this export.",
+            path.display()
+        )
+        .into();
+    }
     match out {
-        Some(path) => {
-            secure_create(&path, value.as_bytes())
-                .await
-                .map_err(|error| match error {
-                    SecureCreateError::Exists => Error::new(InvalidInput(format!(
-                        "refusing to overwrite {}",
-                        path.display()
-                    ))),
-                    SecureCreateError::Io(error) => {
-                        Error::new(error).context(format!("write {}", path.display()))
-                    }
-                })?;
-            data["out"] = path.to_string_lossy().into();
-            Ok(OperationOutput::result(command, data).into())
-        }
+        Some(_) => Ok(OperationOutput::result(command, data).into()),
         None => {
             data["value"] = value.as_str().into();
             Ok(SecretOutput {

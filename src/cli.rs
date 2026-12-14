@@ -23,6 +23,7 @@ use crate::{
     gpg::{self, GpgCommand},
     keygen::GenerateArgs,
     operations::{ActivityCommand, RequestArgs, run_activity},
+    organizations::{OrganizationCommand, PreparedOrganizationCommand},
     output::{ColorChoice, Ctx, ErrorMessage, MessageFormat, Shell, StdCtx},
     private_keys::{PreparedPrivateKeyCommand, PrivateKeyCommand},
     resources::{ApiKeyCommand, PolicyCommand, PreparedResource, UserCommand},
@@ -220,6 +221,9 @@ async fn run_operation(
             let result = run_prepared(command.prepare(), options, PreparedWalletCommand::run).await;
             return emit(&mut ctx, result);
         }
+        Operation::Organization { command } => {
+            run_prepared(command.prepare(), options, PreparedOrganizationCommand::run).await
+        }
         Operation::PrivateKey { command } => {
             let prepared = command.prepare(ctx.is_non_interactive());
             let result = run_prepared(prepared, options, PreparedPrivateKeyCommand::run).await;
@@ -398,6 +402,11 @@ enum Operation {
         #[command(subcommand)]
         command: SignCommand,
     },
+    /// Create sub-organizations.
+    Organization {
+        #[command(subcommand)]
+        command: OrganizationCommand,
+    },
     /// Manage private keys.
     PrivateKey {
         #[command(subcommand)]
@@ -466,6 +475,7 @@ impl Operation {
             Operation::ApiKey { .. } => "api-key",
             Operation::Wallet { .. } => "wallet",
             Operation::Sign { .. } => "sign",
+            Operation::Organization { .. } => "organization",
             Operation::PrivateKey { .. } => "private-key",
             Operation::Secret { .. } => "secret",
             Operation::Session { .. } => "session",
