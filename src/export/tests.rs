@@ -30,15 +30,21 @@ async fn a_submission_that_fails_leaves_no_recipient_key_on_disk() {
         &QuorumPublicKey::production_signer(),
         binding,
         &auth,
-        secret_id,
-        UniqueKeyValues::parse(vec![], "--context").unwrap(),
+        ExportTarget::Secret {
+            id: secret_id,
+            context: Vec::new(),
+        },
     )
     .await
     .err()
     .expect("export should have failed");
 
     assert_eq!(classify(&error).code, ErrorCode::ApiError);
-    assert!(!PendingExport::path(&pending_dir, secret_id).exists());
+    assert!(
+        !Resource::Secret(secret_id)
+            .pending_path(&pending_dir)
+            .exists()
+    );
 }
 
 #[tokio::test]
@@ -47,7 +53,7 @@ async fn state_written_against_another_endpoint_is_refused() {
     let (dir, auth, secret_id) = fixture(&server);
     let binding = Binding::of(&auth);
     let pending_dir = binding.pending_dir(dir.path());
-    let path = PendingExport::path(&pending_dir, secret_id);
+    let path = Resource::Secret(secret_id).pending_path(&pending_dir);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
         &path,
@@ -70,8 +76,10 @@ async fn state_written_against_another_endpoint_is_refused() {
         &QuorumPublicKey::production_signer(),
         binding,
         &auth,
-        secret_id,
-        UniqueKeyValues::parse(vec![], "--context").unwrap(),
+        ExportTarget::Secret {
+            id: secret_id,
+            context: Vec::new(),
+        },
     )
     .await
     .err()

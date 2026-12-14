@@ -3,6 +3,7 @@
 mod auth;
 mod cli;
 mod errors;
+mod export;
 mod gpg;
 mod keygen;
 mod logging;

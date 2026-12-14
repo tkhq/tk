@@ -15,12 +15,13 @@ use zeroize::Zeroizing;
 
 use super::{
     SecretOutput,
-    export::{Binding, Exported, export_value, list_all, remove},
+    export::list_all,
     input::{Selector, UniqueKeyValues, quorum_for},
 };
 use crate::{
     auth::{ResolvedAuth, state_dir},
     errors::{InvalidInput, Malformed, PendingApprovals},
+    export::{Binding, ExportTarget, Exported, export_value, remove},
     operations::OperationOutput,
 };
 
@@ -124,8 +125,10 @@ pub(super) async fn run(auth: ResolvedAuth, selector: Selector) -> Result<Secret
             &quorum,
             binding.clone(),
             &auth,
-            secret_id,
-            UniqueKeyValues::empty(),
+            ExportTarget::Secret {
+                id: secret_id,
+                context: UniqueKeyValues::empty().into(),
+            },
         )
         .await?;
         match attempt {
