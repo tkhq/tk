@@ -14,6 +14,8 @@ use super::public_key::CompressedPublicKey;
 use crate::{
     auth::{secure_create, secure_create_dir_all},
     errors::{InvalidInput, Malformed},
+    path_segment::json_file,
+    profile_name::ProfileName,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -30,11 +32,11 @@ impl PendingSession {
         state.join("sessions/pending")
     }
 
-    fn path(state: &Path, profile: &str) -> PathBuf {
-        Self::dir(state).join(format!("{profile}.json"))
+    fn path(state: &Path, profile: &ProfileName) -> PathBuf {
+        json_file(&Self::dir(state), profile)
     }
 
-    pub(crate) async fn load(state: &Path, profile: &str) -> Result<Option<Self>> {
+    pub(crate) async fn load(state: &Path, profile: &ProfileName) -> Result<Option<Self>> {
         let path = Self::path(state, profile);
         let bytes = match fs::read(&path).await {
             Ok(bytes) => bytes,
@@ -61,7 +63,7 @@ impl PendingSession {
         Ok(Some(pending))
     }
 
-    pub(crate) async fn create(&self, state: &Path, profile: &str) -> Result<()> {
+    pub(crate) async fn create(&self, state: &Path, profile: &ProfileName) -> Result<()> {
         let dir = Self::dir(state);
         secure_create_dir_all(&dir).await?;
         let path = Self::path(state, profile);
@@ -70,7 +72,7 @@ impl PendingSession {
             .with_context(|| format!("write pending session state {}", path.display()))
     }
 
-    pub(crate) async fn remove(state: &Path, profile: &str) -> Result<()> {
+    pub(crate) async fn remove(state: &Path, profile: &ProfileName) -> Result<()> {
         let path = Self::path(state, profile);
         match fs::remove_file(&path).await {
             Ok(()) => Ok(()),
@@ -87,6 +89,10 @@ mod tests {
     use super::*;
     use crate::auth::SecureCreateError;
 
+    fn agent() -> ProfileName {
+        "agent".parse().unwrap()
+    }
+
     fn sample() -> PendingSession {
         PendingSession {
             version: 1,
@@ -101,22 +107,22 @@ mod tests {
     async fn round_trips_and_removes() {
         let dir = tempfile::tempdir().unwrap();
         let pending = sample();
-        pending.create(dir.path(), "agent").await.unwrap();
-        let loaded = PendingSession::load(dir.path(), "agent").await.unwrap();
+        pending.create(dir.path(), &agent()).await.unwrap();
+        let loaded = PendingSession::load(dir.path(), &agent()).await.unwrap();
         assert_eq!(loaded, Some(pending));
-        PendingSession::remove(dir.path(), "agent").await.unwrap();
+        PendingSession::remove(dir.path(), &agent()).await.unwrap();
         assert_eq!(
-            PendingSession::load(dir.path(), "agent").await.unwrap(),
+            PendingSession::load(dir.path(), &agent()).await.unwrap(),
             None
         );
-        PendingSession::remove(dir.path(), "agent").await.unwrap();
+        PendingSession::remove(dir.path(), &agent()).await.unwrap();
     }
 
     #[tokio::test]
     async fn second_request_for_the_same_profile_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        sample().create(dir.path(), "agent").await.unwrap();
-        let error = sample().create(dir.path(), "agent").await.unwrap_err();
+        sample().create(dir.path(), &agent()).await.unwrap();
+        let error = sample().create(dir.path(), &agent()).await.unwrap_err();
         assert!(matches!(
             error.downcast_ref::<SecureCreateError>(),
             Some(SecureCreateError::Exists)
@@ -126,10 +132,12 @@ mod tests {
     #[tokio::test]
     async fn malformed_state_is_reported_as_malformed() {
         let dir = tempfile::tempdir().unwrap();
-        let path = PendingSession::path(dir.path(), "agent");
+        let path = PendingSession::path(dir.path(), &agent());
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, b"{").unwrap();
-        let error = PendingSession::load(dir.path(), "agent").await.unwrap_err();
+        let error = PendingSession::load(dir.path(), &agent())
+            .await
+            .unwrap_err();
         let malformed = error
             .downcast_ref::<Malformed>()
             .expect("a Malformed error");

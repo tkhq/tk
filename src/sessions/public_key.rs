@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use turnkey_api_key_stamper::TurnkeyP256ApiKey;
 use turnkey_client::generated::external::data::v1::ApiKey;
 
-use crate::errors::InvalidInput;
+use crate::{errors::InvalidInput, path_segment::PathSegment};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
@@ -61,6 +61,8 @@ impl Display for CompressedPublicKey {
         f.write_str(&self.0)
     }
 }
+
+impl PathSegment for CompressedPublicKey {}
 
 #[cfg(test)]
 mod tests {

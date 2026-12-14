@@ -9,6 +9,8 @@ mod logging;
 mod operations;
 mod outcome;
 mod output;
+mod path_segment;
+mod profile_name;
 mod registry;
 mod resources;
 mod secrets;

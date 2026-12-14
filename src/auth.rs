@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, Error, Result, bail};
-use clap::{Args, Subcommand, builder::NonEmptyStringValueParser};
+use clap::{Args, Subcommand};
 use reqwest::{
     Client, ClientBuilder, Url,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -40,6 +40,7 @@ use crate::{
     gpg::registry::{GpgKeyEntry, GpgKeyTable, KeyName, SelectError, SigningKeyName, StoredGpgKey},
     keygen::{GeneratedApiKey, ImportedApiKey, generate, import},
     operations::OperationOutput,
+    profile_name::ProfileName,
     sessions::public_key::CompressedPublicKey,
     ssh::registry::{
         SelectError as SshSelectError, SshKeyEntry, SshKeyName, SshKeyTable, StoredSshKey,
@@ -57,7 +58,7 @@ pub struct AuthOptions {
     ///
     /// An explicit profile always wins over the TURNKEY_* environment bundle.
     #[arg(long, global = true, env = "TK_PROFILE")]
-    profile: Option<String>,
+    profile: Option<ProfileName>,
     /// Override the organization the command operates on.
     #[arg(long, global = true)]
     organization_id: Option<Uuid>,
@@ -67,8 +68,8 @@ pub struct AuthOptions {
 }
 
 impl AuthOptions {
-    pub(crate) fn profile(&self) -> Option<&str> {
-        self.profile.as_deref()
+    pub(crate) fn profile(&self) -> Option<&ProfileName> {
+        self.profile.as_ref()
     }
 
     pub(crate) fn organization_id(&self) -> Option<Uuid> {
@@ -97,12 +98,8 @@ pub enum AuthCommand {
 #[derive(Debug, Args)]
 pub struct LoginArgs {
     /// Saved profile to verify and select.
-    #[arg(
-        long = "profile-name",
-        default_value = DEFAULT_PROFILE_NAME,
-        value_parser = NonEmptyStringValueParser::new()
-    )]
-    name: String,
+    #[arg(long = "profile-name", default_value = DEFAULT_PROFILE_NAME)]
+    name: ProfileName,
 }
 
 #[derive(Debug, Subcommand)]
@@ -122,28 +119,28 @@ pub enum SavedProfileCommand {
     /// Show one saved profile.
     Show {
         /// Saved profile to show.
-        #[arg(long = "profile-name", value_parser = NonEmptyStringValueParser::new())]
-        name: String,
+        #[arg(long = "profile-name")]
+        name: ProfileName,
     },
     /// Select a saved profile after checking its credential file.
     Use {
         /// Saved profile to select.
-        #[arg(long = "profile-name", value_parser = NonEmptyStringValueParser::new())]
-        name: String,
+        #[arg(long = "profile-name")]
+        name: ProfileName,
     },
     /// Remove a saved profile.
     ///
     /// Its stored credential under ~/.config/turnkey/tk/api-keys/ is deleted unless another profile uses it; the registered API key is kept.
     Delete {
         /// Saved profile to remove.
-        #[arg(long = "profile-name", value_parser = NonEmptyStringValueParser::new())]
-        name: String,
+        #[arg(long = "profile-name")]
+        name: ProfileName,
     },
     /// Update a saved profile.
     Set {
         /// Saved profile to update.
-        #[arg(long = "profile-name", value_parser = NonEmptyStringValueParser::new())]
-        name: String,
+        #[arg(long = "profile-name")]
+        name: ProfileName,
         /// Existing P256 credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ and use from now on.
         ///
         /// The stored copy of the replaced credential is deleted unless another profile uses it; the original file is never touched.
@@ -155,12 +152,8 @@ pub enum SavedProfileCommand {
 #[derive(Debug, Args)]
 pub struct CreateArgs {
     /// Name for the new profile.
-    #[arg(
-        long = "profile-name",
-        default_value = DEFAULT_PROFILE_NAME,
-        value_parser = NonEmptyStringValueParser::new()
-    )]
-    name: String,
+    #[arg(long = "profile-name", default_value = DEFAULT_PROFILE_NAME)]
+    name: ProfileName,
     /// Existing P256 credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ instead of generating one.
     #[arg(long)]
     api_key_file: Option<PathBuf>,
@@ -189,9 +182,9 @@ struct RegistryVersion {
 #[serde(deny_unknown_fields)]
 struct Registry {
     version: u32,
-    active_profile: Option<String>,
+    active_profile: Option<ProfileName>,
     #[serde(default)]
-    profiles: BTreeMap<String, Profile>,
+    profiles: BTreeMap<ProfileName, Profile>,
     /// `OpenPGP` keys by fingerprint, shared by every profile because a key
     /// belongs to an organization.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -224,7 +217,7 @@ pub(crate) struct Profile {
 #[derive(Debug)]
 pub enum CredentialSource {
     Environment,
-    Profile(String),
+    Profile(ProfileName),
 }
 
 impl Display for CredentialSource {
@@ -790,7 +783,7 @@ impl LoadedRegistry {
             return checked(auth);
         }
         let active_profile = self.registry.active_profile.as_ref();
-        let mut candidates: Vec<(&String, &Profile)> = self
+        let mut candidates: Vec<(&ProfileName, &Profile)> = self
             .registry
             .profiles
             .iter()
@@ -822,7 +815,7 @@ impl LoadedRegistry {
 
 async fn resolve_in_registry(
     options: &AuthOptions,
-    name: String,
+    name: ProfileName,
     registry: &Registry,
 ) -> Result<ResolvedAuth> {
     let Some(profile) = registry.profiles.get(&name) else {
@@ -883,7 +876,7 @@ fn resolve_environment(options: &AuthOptions) -> Result<Option<ResolvedAuth>> {
 
 async fn resolve_profile(
     options: &AuthOptions,
-    name: String,
+    name: ProfileName,
     profile: &Profile,
 ) -> Result<ResolvedAuth> {
     let Profile {
@@ -900,12 +893,12 @@ async fn resolve_profile(
     })
 }
 
-pub(crate) async fn saved_profile(name: &str) -> Result<Profile> {
+pub(crate) async fn saved_profile(name: &ProfileName) -> Result<Profile> {
     let path = registry_path()?;
     let mut registry = load(&path).await?;
     match registry.profiles.remove(name) {
         Some(profile) => Ok(profile),
-        None => Err(registry.missing(name.to_owned()).into()),
+        None => Err(registry.missing(name.clone()).into()),
     }
 }
 
@@ -945,7 +938,7 @@ fn generated_key_path(api_keys: &Path, path: &Path) -> Option<PathBuf> {
 }
 
 impl Registry {
-    fn missing(self, name: String) -> ProfileNotFound {
+    fn missing(self, name: ProfileName) -> ProfileNotFound {
         ProfileNotFound {
             name,
             saved: SavedProfiles(self.profiles.into_keys().collect()),
@@ -1255,12 +1248,12 @@ pub async fn create_profile(
     Ok(OperationOutput::result("profile.create", record).with_human(human))
 }
 
-pub(crate) async fn set_profile_key(name: &str, api_key_file: PathBuf) -> Result<PathBuf> {
+pub(crate) async fn set_profile_key(name: &ProfileName, api_key_file: PathBuf) -> Result<PathBuf> {
     let path = registry_path()?;
     let _lock = registry_lock(&path).await?;
     let mut registry = load(&path).await?;
     let Some(profile) = registry.profiles.get_mut(name) else {
-        return Err(registry.missing(name.to_owned()).into());
+        return Err(registry.missing(name.clone()).into());
     };
     let previous = mem::replace(&mut profile.api_key_file, api_key_file);
     save(&path, &registry).await?;

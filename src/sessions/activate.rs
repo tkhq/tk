@@ -11,11 +11,12 @@ use crate::{
     },
     errors::InvalidInput,
     operations::OperationOutput,
+    profile_name::ProfileName,
 };
 
 const COMMAND: &str = "session.activate";
 
-pub(super) async fn run(name: String) -> Result<OperationOutput> {
+pub(super) async fn run(name: ProfileName) -> Result<OperationOutput> {
     let Profile {
         organization_id,
         api_base_url,
