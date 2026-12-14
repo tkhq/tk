@@ -141,12 +141,13 @@ impl Cli {
             Commands::Profile {
                 command: ProfileCommand::Create(create),
             } => {
-                let Some(organization_id) = auth.organization_id() else {
+                let organization_id = auth.organization_id();
+                if organization_id.is_none() && !create.reads_tkcli() {
                     return handle_parse_error(Cli::command().error(
                         ErrorKind::MissingRequiredArgument,
                         "profile create requires --organization-id",
                     ));
-                };
+                }
                 let api_base_url = auth::endpoint_override(&auth).map(Option::unwrap_or_default);
                 let mut ctx = ready(output).await;
                 let result = match api_base_url {

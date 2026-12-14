@@ -1447,6 +1447,11 @@ tk profile create [OPTIONS]
 |---|---|---|
 | `--profile-name <NAME>` | default `default` | Name for the new profile |
 | `--api-key-file <API_KEY_FILE>` |  | Existing P256 credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ instead of generating one |
+| `--from-tkcli <KEY>` |  | tkcli API key to copy instead of generating one, named as for tkcli's `-k`: a key name, or a path to its `.private` file |
+
+Constraints:
+
+- `--from-tkcli` conflicts with `--api-key-file`
 
 #### `tk profile list`
 

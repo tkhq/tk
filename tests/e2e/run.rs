@@ -22,8 +22,9 @@ use uuid::Uuid;
 
 use crate::{config::E2eConfig, policy_helpers::user_consensus};
 
-const SCRUBBED: [&str; 10] = [
+const SCRUBBED: [&str; 11] = [
     "HOME",
+    "XDG_CONFIG_HOME",
     "TK_PROFILE",
     "TK_NON_INTERACTIVE",
     "TK_GPG_PROGRAM",

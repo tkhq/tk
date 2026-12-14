@@ -649,3 +649,55 @@ fn bootstrapping_organization_root_tags_and_approval_model() {
         assert!(listed.contains(&(name, id.as_str())), "{listed:?}");
     }
 }
+
+#[test]
+#[ignore]
+fn profile_create_from_tkcli_copies_a_key_by_name_or_path() {
+    let run = Run::new();
+    let org = run.org();
+    let xdg = run.home().join("xdg");
+    let keys = xdg.join("turnkey/keys");
+    fs::create_dir_all(&keys).unwrap();
+    let private = format!("{}:p256\n", run.config.private_key.0);
+    fs::write(keys.join("ci.private"), private).unwrap();
+    fs::write(keys.join("ci.public"), &run.config.public_key).unwrap();
+    fs::write(
+        keys.join("ci.meta"),
+        json!({"name": "ci", "organizations": [org], "public_key": run.config.public_key, "scheme": "SIGNATURE_SCHEME_TK_API_P256"}).to_string(),
+    )
+    .unwrap();
+
+    let by_name = run.name("tkcli-name");
+    let created = run.ok(run.cli().env("XDG_CONFIG_HOME", &xdg).args([
+        "profile",
+        "create",
+        "--profile-name",
+        &by_name,
+        "--from-tkcli",
+        "ci",
+    ]));
+    assert_eq!(created["data"]["publicKey"], run.config.public_key);
+    assert_eq!(created["data"]["profile"]["organization_id"], org);
+    let login = run.ok(run.cli().args(["login", "--profile-name", &by_name]));
+    assert_eq!(login["data"]["identity"]["organizationId"], org);
+
+    let by_path = run.name("tkcli-path");
+    let path = keys.join("ci.private");
+    run.ok(run
+        .cli()
+        .args([
+            "profile",
+            "create",
+            "--profile-name",
+            &by_path,
+            "--from-tkcli",
+        ])
+        .arg(&path));
+    run.ok(run.cli().args(["login", "--profile-name", &by_path]));
+
+    let private = fs::read_to_string(&path).unwrap();
+    assert!(
+        private.ends_with(":p256\n"),
+        "tkcli's file must be left unchanged"
+    );
+}

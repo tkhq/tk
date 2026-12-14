@@ -92,6 +92,7 @@ Foundations:
 - [Raw requests](./docs/requests.md): sign and send an exact request body
 - [Skills](./docs/skills.md): the agent skills package embedded in the binary
 - [Command reference](./docs/commands.md): every command and flag, generated from the parser
+- [Migrating from tkcli](./docs/migrating-from-tkcli.md): tkcli commands, flags, and keys in `tk`
 
 ## Contact us
 

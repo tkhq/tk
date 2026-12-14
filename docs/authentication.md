@@ -7,6 +7,9 @@
 # key with Turnkey.
 tk profile create --profile-name admin --organization-id ORG_UUID
 
+# Or copy a key saved by tkcli, named as for its -k flag: a key name or a path.
+tk profile create --profile-name admin --from-tkcli default
+
 # Verify the credential with Turnkey and select the profile.
 tk login --profile-name admin
 
@@ -35,7 +38,9 @@ tk auth logout
 
 The registry lives at `~/.config/turnkey/tk.config.toml` and every profile's
 credential under `~/.config/turnkey/tk/api-keys/`: `--api-key-file` copies the
-given file there and never modifies or deletes it. `profile set` and `profile
+given file there and never modifies or deletes it. `--from-tkcli` does the
+same with a tkcli key; see [migrating from tkcli](./migrating-from-tkcli.md#keys).
+`profile set` and `profile
 delete` remove the stored credential they replace unless another profile uses
 it, so keep the original file to switch back. A credential file's `curve`
 is `p256`; the API spelling `API_KEY_CURVE_P256` is also accepted.

@@ -44,6 +44,7 @@ use crate::{
     ssh::registry::{
         SelectError as SshSelectError, SshKeyEntry, SshKeyName, SshKeyTable, StoredSshKey,
     },
+    tkcli::{self, TkcliKey},
 };
 
 const DEFAULT_URL: &str = "https://api.turnkey.com";
@@ -164,6 +165,17 @@ pub struct CreateArgs {
     /// Existing P256 credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ instead of generating one.
     #[arg(long)]
     api_key_file: Option<PathBuf>,
+    /// tkcli API key to copy instead of generating one, named as for tkcli's `-k`: a key name, or a path to its `.private` file.
+    ///
+    /// The organization defaults to the one in the key's tkcli metadata. tkcli's files are never modified.
+    #[arg(long, value_name = "KEY", conflicts_with = "api_key_file")]
+    from_tkcli: Option<String>,
+}
+
+impl CreateArgs {
+    pub(crate) fn reads_tkcli(&self) -> bool {
+        self.from_tkcli.is_some()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -639,9 +651,11 @@ pub async fn secure_create(path: &Path, contents: &[u8]) -> Result<(), SecureCre
 
 // The decode errors echo private credential bytes, which must not enter the error chain.
 #[allow(clippy::map_err_ignore)]
-fn parse_key(private: &str, public: &str) -> Result<TurnkeyP256ApiKey> {
-    let bytes = hex::decode(private)
-        .map_err(|_| InvalidInput("private credential must be hexadecimal".into()))?;
+pub(crate) fn parse_key(private: &str, public: &str) -> Result<TurnkeyP256ApiKey> {
+    let bytes = Zeroizing::new(
+        hex::decode(private)
+            .map_err(|_| InvalidInput("private credential must be hexadecimal".into()))?,
+    );
     if bytes.len() != 32 {
         return Err(
             InvalidInput("P256 private credentials must contain exactly 32 bytes".into()).into(),
@@ -1193,10 +1207,33 @@ async fn login(args: LoginArgs, options: &AuthOptions) -> Result<OperationOutput
 
 pub async fn create_profile(
     args: CreateArgs,
-    organization_id: Uuid,
+    organization_id: Option<Uuid>,
     api_base_url: ApiBaseUrl,
 ) -> Result<OperationOutput> {
-    let CreateArgs { name, api_key_file } = args;
+    let CreateArgs {
+        name,
+        api_key_file,
+        from_tkcli,
+    } = args;
+    let (tkcli_key, tkcli_organization_id) = match from_tkcli {
+        Some(key) => {
+            let TkcliKey {
+                key,
+                organization_id,
+            } = tkcli::load(&key).await?;
+            (Some(key), organization_id)
+        }
+        None => (None, None),
+    };
+    let organization_id = organization_id.or(tkcli_organization_id).ok_or_else(|| {
+        InvalidInput(
+            "the tkcli key's metadata names no single organization; pass --organization-id".into(),
+        )
+    })?;
+    let imported = match (api_key_file, tkcli_key) {
+        (Some(file), _) => Some(read_key(&file).await?),
+        (None, key) => key,
+    };
     let path = registry_path()?;
     let _lock = registry_lock(&path).await?;
     let mut registry = load(&path).await?;
@@ -1210,13 +1247,13 @@ pub async fn create_profile(
         }
         Entry::Vacant(slot) => slot,
     };
-    let (api_key_file, public_key, created, next_step) = match api_key_file {
-        Some(file) => {
+    let (api_key_file, public_key, created, next_step) = match imported {
+        Some(key) => {
             let ImportedApiKey {
                 public_key,
                 path,
                 created,
-            } = import(&read_key(&file).await?).await?;
+            } = import(&key).await?;
             let next_step = format!("run tk login --profile-name {}", slot.key());
             (path.clone(), public_key, created.then_some(path), next_step)
         }

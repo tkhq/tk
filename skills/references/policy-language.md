@@ -86,6 +86,10 @@ All signing, including the raw-payload signatures behind `tk ssh` and
 | `tk secret import` | `ACTIVITY_TYPE_IMPORT_SECRETS` | `SECRET` |
 | `tk secret export`, `tk secret env` | `ACTIVITY_TYPE_EXPORT_SECRETS` | `SECRET` |
 | `tk secret delete` | `ACTIVITY_TYPE_DELETE_SECRETS` | `SECRET` |
+| `tk wallet export`, `tk wallet account export` | `ACTIVITY_TYPE_EXPORT_WALLET`, `ACTIVITY_TYPE_EXPORT_WALLET_ACCOUNT` | `WALLET` |
+| `tk wallet import` | `ACTIVITY_TYPE_INIT_IMPORT_WALLET`, `ACTIVITY_TYPE_IMPORT_WALLET` | `WALLET` |
+| `tk private-key export` | `ACTIVITY_TYPE_EXPORT_PRIVATE_KEY` | `PRIVATE_KEY` |
+| `tk private-key import` | `ACTIVITY_TYPE_INIT_IMPORT_PRIVATE_KEY`, `ACTIVITY_TYPE_IMPORT_PRIVATE_KEY` | `PRIVATE_KEY` |
 | `tk ssh agent`, `tk gpg sign`, `tk sign payload` | `ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2` | `PRIVATE_KEY` |
 
 ## Defaults that surprise
