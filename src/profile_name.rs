@@ -36,14 +36,14 @@ impl TryFrom<String> for ProfileName {
     fn try_from(text: String) -> Result<Self, Self::Error> {
         let valid = (1..=MAX_LEN).contains(&text.len())
             && !text.starts_with('.')
-            && text
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            && text.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')
+            });
         if valid {
             Ok(Self(text))
         } else {
             Err(InvalidInput(format!(
-                "profile name {text:?} must be 1 to {MAX_LEN} ASCII letters, digits, `-`, `_`, or `.`, and must not start with `.`"
+                "profile name {text:?} must be 1 to {MAX_LEN} lowercase ASCII letters, digits, `-`, `_`, or `.`, and must not start with `.`"
             )))
         }
     }
@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn accepts_plain_names() {
-        for name in ["default", "agent", "tk-e2e-0b6c-agent", "ci_2.prod", "A"] {
+        for name in ["default", "agent", "tk-e2e-0b6c-agent", "ci_2.prod", "a"] {
             assert_eq!(name.parse::<ProfileName>().unwrap().as_str(), name);
         }
     }
@@ -92,6 +92,8 @@ mod tests {
             "has space",
             "nul\0",
             "näme",
+            "A",
+            "Agent",
             too_long.as_str(),
         ] {
             name.parse::<ProfileName>().expect_err(name);

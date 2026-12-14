@@ -198,6 +198,43 @@ fn profile_names_that_leave_their_directory_are_usage_errors() {
 }
 
 #[test]
+fn registry_profile_name_error_names_the_registry_to_fix() {
+    let home = tempfile::tempdir().expect("temporary home");
+    let registry = home.path().join(".config/turnkey/tk.config.toml");
+    fs::create_dir_all(registry.parent().expect("registry directory"))
+        .expect("create registry directory");
+    fs::write(
+        &registry,
+        r#"version = 1
+
+[profiles."my agent"]
+organization_id = "00000000-0000-4000-8000-000000000000"
+api_key_file = "/nonexistent/key.json"
+"#,
+    )
+    .expect("write registry");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tk"));
+    let output = command
+        .args(["--message-format=json", "profile", "list"])
+        .env("HOME", home.path())
+        .env_remove("TK_PROFILE")
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+    let record: Value = serde_json::from_slice(&output).expect("runtime error is JSON");
+    assert_eq!(record["code"], "invalid_input");
+    assert_eq!(
+        record["message"],
+        format!(
+            "profile name \"my agent\" must be 1 to 128 lowercase ASCII letters, digits, `-`, `_`, or `.`, and must not start with `.`; rename or remove it in {}",
+            registry.display()
+        )
+    );
+}
+
+#[test]
 fn usage_errors_follow_the_json_protocol() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tk"));
     let result = command
