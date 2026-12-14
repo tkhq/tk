@@ -165,6 +165,7 @@ fn classify<'a>(name: &str, public_key: &'a str) -> Word<'a> {
         _ if name.ends_with("FINGERPRINT") => {
             Cow::Borrowed("0123456789ABCDEF0123456789ABCDEF01234567")
         }
+        _ if name.ends_with("_ADDRESS") => Cow::Borrowed("04fixture"),
         _ => return Word::Unknown,
     };
     Word::Fixture(value)

@@ -19,12 +19,13 @@ enclaves, which `git verify-commit` accepts on the machine that made them.
 ## Rules
 
 - The private key stays in Turnkey's secure enclaves. GPG signing uses a
-  wallet account under a dedicated wallet with no funds for Git signing keys;
+  wallet account in a dedicated wallet with no funds;
   SSH signing uses a Turnkey Ed25519 private key. Never
   print key material; verify by exit code and `git verify-commit`.
 - Signing waits synchronously, so the policy is allow-always for the agent
-  user, scoped to the exact resource: `wallet.id` for GPG, `private_key.id`
-  for SSH. See [policy-patterns.md](../references/policy-patterns.md#signing-key-policies).
+  user, scoped to the exact key: `wallet_account.address` for GPG, `private_key.id`
+  for SSH, never `wallet.id`, which covers every key in the wallet. See
+  [policy-patterns.md](../references/policy-patterns.md#signing-key-policies).
 - Local verification is the success criterion. A hosting provider's
   "Verified" badge needs browser steps only the operator can take; step 8
   hands them off and this workflow makes no claim about the result.
@@ -68,25 +69,26 @@ and the committer identity as `Name <email>`. GnuPG for the GPG path,
 
    Wait on a `pending` record with `activity wait` and read the id from it.
 
-2. **Allow the agent user to sign with that wallet.** Root.
+2. **Create the OpenPGP key.** Root. The user ID is the committer identity.
+
+   <!-- example: signing.gpg-key-create -->
+   ```sh
+   KEY=$(tk --profile admin --message-format json gpg keys create --wallet-id WALLET_ID --user-id 'Jane Doe (agent) <jane+agent@example.com>')
+   FINGERPRINT=$(echo "$KEY" | jq -r .fingerprint) KEY_ADDRESS=$(echo "$KEY" | jq -r .address)
+   ```
+
+   The record is `reason: "gpg_key_created"` with `fingerprint`, `address`
+   (the public key a policy names), `walletId`, `keyIndex`, and `userId`.
+
+3. **Allow the agent user to sign with that key.** Root.
 
    <!-- shared: agents-sign-gpg -->
    <!-- example: signing.policy-gpg -->
    ```sh
    tk --profile admin --message-format json policy create --name agents-sign-gpg --effect allow \
      --consensus "approvers.any(user, user.id == '${AGENT_USER_ID}')" \
-     --condition "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && wallet.id == '${WALLET_ID}'"
+     --condition "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && wallet_account.address == '${KEY_ADDRESS}'"
    ```
-
-3. **Create the OpenPGP key.** Root. The user ID is the committer identity.
-
-   <!-- example: signing.gpg-key-create -->
-   ```sh
-   FINGERPRINT=$(tk --profile admin --message-format json gpg keys create --wallet-id WALLET_ID --user-id 'Jane Doe (agent) <jane+agent@example.com>' | jq -r .fingerprint)
-   ```
-
-   The record is `reason: "gpg_key_created"` with `fingerprint`,
-   `walletId`, `keyIndex`, and `userId`.
 
 4. **Register and import as the agent.** In the agent's `HOME`, into a
    GnuPG home of the agent's own:
@@ -101,7 +103,7 @@ and the committer identity as `Name <email>`. GnuPG for the GPG path,
    ```
 
    `gpg keys add` prints `reason: "gpg_key_registered"`. Run the export as the
-   agent: its completing proves the policy of step 2 selects this agent.
+   agent: its completing proves the policy of step 3 selects this agent.
 
 5. **Point git at a wrapper.** As the agent, in the agent's `HOME`:
 
@@ -188,11 +190,11 @@ and the committer identity as `Name <email>`. GnuPG for the GPG path,
 
 - git fails with "no OpenPGP key in the registry matches signing key": the
   registry in git's `HOME` has no such key. Run `gpg keys add` there, or set
-  `user.signingkey` to the exact fingerprint from step 3. With it unset, git
+  `user.signingkey` to the exact fingerprint from step 2. With it unset, git
   names the committer identity, which must equal the key's user ID.
 - `gpg keys export` or `git commit -S` fails with `unauthorized` 403: no
-  allow-always policy selects this agent for this `wallet.id`. Check the agent's
-  user id in the consensus and the wallet id in the condition; do not switch to root.
+  allow-always policy selects this agent for this key's `wallet_account.address`.
+  Check the agent's user id in the consensus and the address in the condition; do not switch to root.
 - `git verify-commit` fails after a successful commit: for GPG, git's process
   lacks step 4's `GNUPGHOME`, or the ownertrust was not imported there; for
   SSH, the `allowed_signers` line does not pair the committer email with the
@@ -208,7 +210,7 @@ and the committer identity as `Name <email>`. GnuPG for the GPG path,
   carrying `--allow-namespace git`. Either way `ssh-keygen` must be on
   `PATH` (or named in `TK_SSH_KEYGEN_PROGRAM`) for verification.
 - Signing hangs or asks for approval: the policy is allow-once. Git waits
-  synchronously; use the allow-always policies from steps 2 and 6.
+  synchronously; use the allow-always policies from steps 3 and 6.
 
 ## Related Skills
 

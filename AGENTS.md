@@ -255,6 +255,12 @@ Default guidance for coding-agent runs in this repository.
   shell variable, `'${AGENT_TAG}'`, inside a double-quoted argument or an
   unquoted heredoc, so a copied command interpolates it rather than creating a
   policy that matches nothing.
+- A policy pattern in `skills/` or `docs/` grants exactly the authority its
+  prose names. Scope it to the narrowest resource the policy language
+  exposes, such as `wallet_account.address` or `private_key.id`, never to a
+  container such as `wallet.id` that can hold other keys or funds. Its e2e
+  test puts a sibling resource in the same container and asserts the
+  principal is refused it.
 
 ## Docs
 

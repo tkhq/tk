@@ -47,7 +47,7 @@ something other than the agent. Every `tk` step in this workflow is a command an
 - The OpenPGP socket is signing authority too. The broker alone holds the signing
   profile and serves one fingerprint. The agent's
   boundary gets the socket and the public key, never the broker's profile or
-  registry, and the agent's own profile has no signing policy on that wallet.
+  registry, and the agent's own profile has no signing policy on that key.
 - Alert on expiry from the loop, not from the agent: an expired agent cannot.
 - A deployment that stages no provider secrets by hand still holds Turnkey
   credential files. Treat the host as secret-bearing.

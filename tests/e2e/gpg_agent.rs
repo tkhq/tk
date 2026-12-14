@@ -100,10 +100,14 @@ fn foreground_agent_signs_for_a_credential_free_git_client() {
     let wallet = create_occupied_wallet(&run);
     let broker_tag = run.create_tag(BROKER_TAG);
     let (broker_id, broker) = run.create_tagged_user("broker", BROKER_TAG);
-    run.allow_user_signing("brokers-sign-gpg", &broker_id, SignScope::Wallet(&wallet));
     run.deny_agent_credentials(&broker_tag);
     let created = create_key(&run, &wallet, USER_ID);
     let fingerprint = created["fingerprint"].as_str().unwrap();
+    run.allow_user_signing(
+        "brokers-sign-gpg",
+        &broker_id,
+        SignScope::WalletAccount(created["address"].as_str().unwrap()),
+    );
     add_key(&run, &mut run.as_user(&broker), &wallet, fingerprint);
     let exported =
         run.ok(run
