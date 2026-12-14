@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::{CredentialSource, SelectedIdentity},
+    profile_name::ProfileName,
     sessions::public_key::CompressedPublicKey,
 };
 
@@ -54,7 +55,7 @@ impl Malformed {
 }
 
 #[derive(Debug)]
-pub struct SavedProfiles(pub Vec<String>);
+pub struct SavedProfiles(pub Vec<ProfileName>);
 
 impl Display for SavedProfiles {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -68,7 +69,7 @@ impl Display for SavedProfiles {
 #[derive(Debug, thiserror::Error)]
 #[error("profile {name} does not exist; {saved}")]
 pub struct ProfileNotFound {
-    pub name: String,
+    pub name: ProfileName,
     pub saved: SavedProfiles,
 }
 
@@ -128,7 +129,7 @@ pub struct PendingApprovals {
     "credential for profile {profile} expires in {seconds_left}s (at unix ms {expires_at_unix_ms}), inside the {warn_before_seconds}s warning window; request a new session"
 )]
 pub struct SessionExpiring {
-    pub profile: String,
+    pub profile: ProfileName,
     pub public_key: CompressedPublicKey,
     pub expires_at_unix_ms: u64,
     pub seconds_left: u64,
@@ -221,10 +222,10 @@ pub fn error_details(error: &anyhow::Error) -> Option<Value> {
     }
     if let Some(ProfileNotFound { name, saved }) = error.downcast_ref() {
         details.insert("profile".into(), name.as_str().into());
-        details.insert("profiles".into(), saved.0.clone().into());
+        details.insert("profiles".into(), json!(saved.0));
     }
     if let Some(NoSelectedIdentity { saved }) = error.downcast_ref() {
-        details.insert("profiles".into(), saved.0.clone().into());
+        details.insert("profiles".into(), json!(saved.0));
     }
     if let Some(MissingCredentialFile { path }) = error.downcast_ref() {
         details.insert("path".into(), path.display().to_string().into());

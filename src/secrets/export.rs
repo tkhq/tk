@@ -36,6 +36,8 @@ use crate::{
     },
     errors::{ActivityError, ActivityErrorKind, InvalidInput, Malformed, MissingResource},
     operations::{OperationOutput, observed, query, query_activity, submit_activity},
+    path_segment::{child, json_file},
+    sessions::public_key::CompressedPublicKey,
 };
 
 const COMMAND: &str = "secret.export";
@@ -94,7 +96,7 @@ pub(super) async fn list(
 pub(super) struct Binding {
     organization_id: Uuid,
     api_base_url: String,
-    api_public_key: String,
+    api_public_key: CompressedPublicKey,
 }
 
 impl Binding {
@@ -102,15 +104,15 @@ impl Binding {
         Self {
             organization_id: auth.org_id,
             api_base_url: auth.api_base_url.as_str().trim_end_matches('/').to_owned(),
-            api_public_key: hex::encode(auth.stamper.compressed_public_key()),
+            api_public_key: CompressedPublicKey::from(&auth.stamper),
         }
     }
 
     pub(super) fn pending_dir(&self, state: &Path) -> PathBuf {
-        state
-            .join("secrets/pending")
-            .join(self.organization_id.to_string())
-            .join(&self.api_public_key)
+        child(
+            &child(&state.join("secrets/pending"), &self.organization_id),
+            &self.api_public_key,
+        )
     }
 }
 
@@ -120,7 +122,7 @@ struct PendingExport {
     version: u32,
     organization_id: Uuid,
     api_base_url: String,
-    api_public_key: String,
+    api_public_key: CompressedPublicKey,
     secret_id: Uuid,
     activity_id: String,
     target_public_key: String,
@@ -129,7 +131,7 @@ struct PendingExport {
 
 impl PendingExport {
     fn path(dir: &Path, secret_id: Uuid) -> PathBuf {
-        dir.join(format!("{secret_id}.json"))
+        json_file(dir, &secret_id)
     }
 
     async fn load(path: &Path, binding: &Binding) -> Result<Option<Self>> {

@@ -20,6 +20,7 @@ use status::StatusArgs;
 use crate::{
     auth::{self, AuthOptions},
     operations::OperationOutput,
+    profile_name::ProfileName,
 };
 
 #[derive(Debug, Subcommand)]
@@ -31,7 +32,7 @@ pub enum SessionCommand {
     Request {
         /// Saved profile that will use the new credential.
         #[arg(long = "profile-name")]
-        name: String,
+        name: ProfileName,
         /// Discard an unregistered pending request and start over.
         #[arg(long)]
         replace: bool,
@@ -42,7 +43,7 @@ pub enum SessionCommand {
     Activate {
         /// Saved profile with a pending session request.
         #[arg(long = "profile-name")]
-        name: String,
+        name: ProfileName,
     },
     /// Report when a saved profile's credential expires.
     Status(StatusArgs),
