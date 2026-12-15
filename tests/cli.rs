@@ -211,6 +211,27 @@ api_key_file = "/nonexistent/key.json"
             r#"profile name "my agent" must be 1 to 128 lowercase ASCII letters, digits, `-`, `_`, or `.`, and must not start with `.`; rename or remove it in "#,
         ),
         (
+            r#"version = 1
+
+[profiles.Agent]
+organization_id = "00000000-0000-4000-8000-000000000000"
+api_key_file = "/nonexistent/key.json"
+"#,
+            "invalid_input",
+            r#"profile name "Agent" must be 1 to 128 lowercase ASCII letters, digits, `-`, `_`, or `.`, and must not start with `.`; rename or remove it in "#,
+        ),
+        (
+            r#"version = 1
+active_profile = "Agent"
+
+[profiles.agent]
+organization_id = "00000000-0000-4000-8000-000000000000"
+api_key_file = "/nonexistent/key.json"
+"#,
+            "invalid_input",
+            r#"profile name "Agent" must be 1 to 128 lowercase ASCII letters, digits, `-`, `_`, or `.`, and must not start with `.`; rename or remove it in "#,
+        ),
+        (
             r#"version = 2
 profiles = []
 "#,

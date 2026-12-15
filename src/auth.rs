@@ -497,22 +497,27 @@ async fn load(path: &Path) -> Result<Registry> {
             path.display()
         );
     }
-    let RegistryNames {
-        active_profile,
-        profiles,
-    } = toml::from_str(&text).map_err(malformed)?;
-    if let Some(InvalidInput(problem)) = active_profile
-        .into_iter()
-        .chain(profiles.into_keys())
-        .find_map(|name| ProfileName::try_from(name).err())
-    {
-        return Err(InvalidInput(format!(
-            "{problem}; rename or remove it in {}",
-            path.display()
-        ))
-        .into());
-    }
-    let registry: Registry = toml::from_str(&text).map_err(malformed)?;
+    let registry: Registry = match toml::from_str(&text) {
+        Ok(registry) => registry,
+        Err(error) => {
+            if let Ok(RegistryNames {
+                active_profile,
+                profiles,
+            }) = toml::from_str(&text)
+                && let Some(InvalidInput(problem)) = active_profile
+                    .into_iter()
+                    .chain(profiles.into_keys())
+                    .find_map(|name| ProfileName::try_from(name).err())
+            {
+                return Err(InvalidInput(format!(
+                    "{problem}; rename or remove it in {}",
+                    path.display()
+                ))
+                .into());
+            }
+            return Err(malformed(error).into());
+        }
+    };
     if let Some((name, profile)) = registry
         .profiles
         .iter()
