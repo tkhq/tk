@@ -174,8 +174,12 @@ pub enum KeyCurve {
 }
 
 #[derive(Deserialize)]
-struct RegistryHeader {
+struct RegistryVersion {
     version: u32,
+}
+
+#[derive(Deserialize)]
+struct RegistryNames {
     active_profile: Option<String>,
     #[serde(default)]
     profiles: BTreeMap<String, IgnoredAny>,
@@ -486,17 +490,17 @@ async fn load(path: &Path) -> Result<Registry> {
             error,
         )
     };
-    let RegistryHeader {
-        version,
-        active_profile,
-        profiles,
-    } = toml::from_str(&text).map_err(malformed)?;
+    let RegistryVersion { version } = toml::from_str(&text).map_err(malformed)?;
     if version != 1 {
         bail!(
             "unsupported registry version {version} in {}",
             path.display()
         );
     }
+    let RegistryNames {
+        active_profile,
+        profiles,
+    } = toml::from_str(&text).map_err(malformed)?;
     if let Some(InvalidInput(problem)) = active_profile
         .into_iter()
         .chain(profiles.into_keys())
