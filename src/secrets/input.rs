@@ -154,16 +154,16 @@ impl Selector {
 pub(crate) fn read_value(
     from_file: Option<&Path>,
     non_interactive: bool,
-    prompt: &str,
+    noun: &str,
 ) -> Result<Zeroizing<String>> {
     if let Some(path) = from_file {
         let mut bytes = Zeroizing::new(Vec::new());
         File::open(path)
-            .with_context(|| format!("read secret value from {}", path.display()))?
+            .with_context(|| format!("read {noun} from {}", path.display()))?
             .take(MAX_SECRET_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
-            .with_context(|| format!("read secret value from {}", path.display()))?;
-        return normalize(take(&mut *bytes));
+            .with_context(|| format!("read {noun} from {}", path.display()))?;
+        return normalize(take(&mut *bytes), noun);
     }
     let stdin = io::stdin();
     if !stdin.is_terminal() {
@@ -172,25 +172,27 @@ pub(crate) fn read_value(
             .lock()
             .take(MAX_SECRET_BYTES as u64 + 1)
             .read_to_end(&mut bytes)?;
-        return normalize(take(&mut *bytes));
+        return normalize(take(&mut *bytes), noun);
     }
     if non_interactive {
         return Err(MissingRequiredInput::new("--from-file").into());
     }
+    let mut prompt = format!("{noun}: ");
+    prompt[..1].make_ascii_uppercase();
     let mut value = Zeroizing::new(rpassword::prompt_password(prompt)?);
-    normalize(take(&mut *value).into_bytes())
+    normalize(take(&mut *value).into_bytes(), noun)
 }
 
-fn normalize(bytes: Vec<u8>) -> Result<Zeroizing<String>> {
+fn normalize(bytes: Vec<u8>, noun: &str) -> Result<Zeroizing<String>> {
     let mut bytes = Zeroizing::new(bytes);
     if bytes.len() > MAX_SECRET_BYTES {
-        return Err(InvalidInput("secret value exceeds the 1 MiB limit".into()).into());
+        return Err(InvalidInput(format!("{noun} exceeds the 1 MiB limit")).into());
     }
     let mut value = match String::from_utf8(take(&mut *bytes)) {
         Ok(value) => Zeroizing::new(value),
         Err(error) => {
             drop(Zeroizing::new(error.into_bytes()));
-            return Err(InvalidInput("secret value is not valid UTF-8".into()).into());
+            return Err(InvalidInput(format!("{noun} is not valid UTF-8")).into());
         }
     };
     if value.ends_with("\r\n") {
@@ -201,7 +203,7 @@ fn normalize(bytes: Vec<u8>) -> Result<Zeroizing<String>> {
         value.truncate(len - 1);
     }
     if value.is_empty() {
-        return Err(InvalidInput("secret value is empty".into()).into());
+        return Err(InvalidInput(format!("{noun} is empty")).into());
     }
     Ok(value)
 }
@@ -327,21 +329,37 @@ mod tests {
 
     #[test]
     fn values_are_utf8_with_one_trailing_newline_stripped() {
-        assert_eq!(&*normalize(b"hunter2\n".to_vec()).unwrap(), "hunter2");
-        assert_eq!(&*normalize(b"hunter2\r\n".to_vec()).unwrap(), "hunter2");
-        assert_eq!(&*normalize(b"a\n\n".to_vec()).unwrap(), "a\n");
-        assert_eq!(&*normalize(b"multi\nline".to_vec()).unwrap(), "multi\nline");
         assert_eq!(
-            normalize(b"\n".to_vec()).unwrap_err().to_string(),
+            &*normalize(b"hunter2\n".to_vec(), "secret value").unwrap(),
+            "hunter2"
+        );
+        assert_eq!(
+            &*normalize(b"hunter2\r\n".to_vec(), "secret value").unwrap(),
+            "hunter2"
+        );
+        assert_eq!(
+            &*normalize(b"a\n\n".to_vec(), "secret value").unwrap(),
+            "a\n"
+        );
+        assert_eq!(
+            &*normalize(b"multi\nline".to_vec(), "secret value").unwrap(),
+            "multi\nline"
+        );
+        assert_eq!(
+            normalize(b"\n".to_vec(), "secret value")
+                .unwrap_err()
+                .to_string(),
             "secret value is empty"
         );
         assert_eq!(
-            normalize(vec![0xff, 0xfe]).unwrap_err().to_string(),
+            normalize(vec![0xff, 0xfe], "secret value")
+                .unwrap_err()
+                .to_string(),
             "secret value is not valid UTF-8"
         );
         let huge = vec![b'a'; MAX_SECRET_BYTES + 1];
         assert_eq!(
-            normalize(huge).unwrap_err().to_string(),
+            normalize(huge, "secret value").unwrap_err().to_string(),
             "secret value exceeds the 1 MiB limit"
         );
     }

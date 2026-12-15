@@ -84,7 +84,7 @@ fn private_key_export_import_round_trip_in_both_formats() {
     let id = key["privateKeyId"].as_str().unwrap().to_string();
     let address = key["addresses"][0]["address"].as_str().unwrap().to_string();
 
-    let hex_export = run.export_as(
+    let hex_export = run.export(
         run.admin().args(["private-key", "export", "--id", &id]),
         "private-key.export",
     );
@@ -95,7 +95,7 @@ fn private_key_export_import_round_trip_in_both_formats() {
     );
     let hex_key = hex_export["data"]["value"].as_str().unwrap().to_string();
 
-    let solana_export = run.export_as(
+    let solana_export = run.export(
         run.admin().args([
             "private-key",
             "export",
@@ -112,7 +112,7 @@ fn private_key_export_import_round_trip_in_both_formats() {
     assert_eq!(bs58::encode(&keypair[32..]).into_string(), address);
 
     let out = run.home().join("exported-key");
-    let written = run.export_as(
+    let written = run.export(
         run.admin().args([
             "private-key",
             "export",

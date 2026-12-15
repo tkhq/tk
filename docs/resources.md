@@ -1,9 +1,10 @@
 # Resources
 
 Manage users, policies, API keys, wallets, private keys, and
-sub-organizations, and export and import key material. Create and update commands take the request's parameters
-object as `--input-json JSON` or `--input-file PATH` (`-` for stdin), without
-organization ID or activity envelope.
+sub-organizations, and export and import key material. Create and update
+commands take the request's parameters object as `--input-json JSON` or
+`--input-file PATH` (`-` for stdin), without organization ID or activity
+envelope.
 
 Follow [authentication](./authentication.md) first.
 
@@ -152,18 +153,9 @@ tk private-key import --name hot --curve CURVE_SECP256K1 \
   --address-format ADDRESS_FORMAT_ETHEREUM --from-file ./key.hex
 ```
 
-Exports encrypt to a one-time key and verify the enclave's signature before
-decrypting; the plaintext is never logged and `--out` refuses an existing
-file. `--key-format solana` exits `invalid_input`, before any export is
-submitted, unless the key is `CURVE_ED25519` and an account is addressed by its
-Solana address. An export that goes `pending` saves its key under the state directory,
-and running the same command after approval finishes it. An import whose
-init activity goes `pending` returns that activity; after approval, run the
-same import again with `--init-activity-id ACTIVITY_ID`. An imported wallet
-has no accounts until `wallet account create` adds them.
-
 A command that needs approval exits zero with status `pending` and an
-activity ID; see [activities](./activities.md).
+activity ID, and running the same command again after approval finishes it;
+see [activities](./activities.md).
 
 ## Skills
 

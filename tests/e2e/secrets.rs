@@ -54,7 +54,10 @@ fn secret_import_list_and_export_round_trip() {
     assert!(entry["createdAtUnixMs"].is_string(), "{entry}");
     assert!(entry.get("value").is_none() && entry.get("secretPayload").is_none());
 
-    let by_name = run.export(run.admin().args(["secret", "export", "--name", &name]));
+    let by_name = run.export(
+        run.admin().args(["secret", "export", "--name", &name]),
+        "secret.export",
+    );
     assert_eq!(by_name["data"]["secretId"], secret_id);
     assert_eq!(by_name["data"]["value"], value);
     assert_eq!(
@@ -78,14 +81,17 @@ fn secret_import_list_and_export_round_trip() {
     ]));
     assert_eq!(human, format!("{value}\n"));
 
-    let by_id = run.export(run.admin().args([
-        "secret",
-        "export",
-        "--id",
-        &secret_id,
-        "--context",
-        "purpose=e2e",
-    ]));
+    let by_id = run.export(
+        run.admin().args([
+            "secret",
+            "export",
+            "--id",
+            &secret_id,
+            "--context",
+            "purpose=e2e",
+        ]),
+        "secret.export",
+    );
     assert_eq!(by_id["data"]["value"], value);
 
     let out = run.home().join("exported.txt");
@@ -93,6 +99,7 @@ fn secret_import_list_and_export_round_trip() {
         run.admin()
             .args(["secret", "export", "--name", &name, "--out"])
             .arg(&out),
+        "secret.export",
     );
     assert_eq!(to_file["data"]["out"], out.to_str().unwrap());
     assert!(to_file["data"].get("value").is_none(), "{to_file}");
@@ -176,7 +183,10 @@ fn an_export_denied_by_policy_writes_no_recovery_key() {
     );
 
     // The admin is allowed, and its own export is unaffected by the denial.
-    let exported = run.export(run.admin().args(["secret", "export", "--name", &name]));
+    let exported = run.export(
+        run.admin().args(["secret", "export", "--name", &name]),
+        "secret.export",
+    );
     assert_eq!(exported["data"]["value"], "not yours");
     assert!(
         !run.export_state(run.admin_public_key(), &secret_id)
@@ -582,7 +592,10 @@ fn secret_delete_removes_it_from_listing_and_export() {
     // The name is free again, so rotation is delete + import.
     let replaced = run.import_secret(&name, "new-value");
     assert_ne!(replaced, secret_id);
-    let exported = run.export(run.admin().args(["secret", "export", "--name", &name]));
+    let exported = run.export(
+        run.admin().args(["secret", "export", "--name", &name]),
+        "secret.export",
+    );
     assert_eq!(exported["data"]["value"], "new-value");
 }
 

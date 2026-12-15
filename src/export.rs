@@ -1,10 +1,10 @@
-//! Exports key material to a one-time recipient key. Pending exports persist
-//! that key so the same command can resume after approval.
+//! Exports key material; rerunning a pending export's command finishes it.
 
 use std::{
     fmt::{self, Display, Formatter},
     fs::symlink_metadata,
     io::ErrorKind,
+    mem::take,
     path::{Path, PathBuf},
 };
 
@@ -39,7 +39,6 @@ use crate::{
 
 const NEXT_STEP: &str = "After approval, run the same export command again.";
 
-/// Encoding of a raw 32-byte private key.
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 pub enum KeyFormat {
     #[default]
@@ -48,22 +47,12 @@ pub enum KeyFormat {
 }
 
 impl KeyFormat {
-    /// Encodes `key`; a Solana keypair whose address differs from `address` is refused.
-    fn encode(self, key: Zeroizing<Vec<u8>>, address: Option<&str>) -> Result<Zeroizing<String>> {
+    fn encode(self, key: Zeroizing<Vec<u8>>) -> Result<Zeroizing<String>> {
         match self {
             Self::Hexadecimal => Ok(Zeroizing::new(hex::encode(&*key))),
             Self::Solana => {
                 let seed = seed(&key)?;
                 let public = Ed25519Keypair::from_seed(seed).public.0;
-                if let Some(address) = address
-                    && bs58::encode(public).into_string() != address
-                {
-                    return Err(ActivityError::new(
-                        ActivityErrorKind::MalformedResponse,
-                        format!("exported key does not derive Solana address {address}"),
-                    )
-                    .into());
-                }
                 let mut keypair = Zeroizing::new([0u8; 64]);
                 keypair[..32].copy_from_slice(seed);
                 keypair[32..].copy_from_slice(&public);
@@ -72,13 +61,16 @@ impl KeyFormat {
         }
     }
 
-    /// Refuses a Solana encoding for an address that is not a Solana address.
-    pub(crate) fn account_address(self, address: String) -> Result<String> {
+    pub(crate) fn account(self, address: String) -> Result<AccountKey> {
         match self {
-            Self::Hexadecimal => Ok(address),
-            Self::Solana => match bs58::decode(&address).into_vec() {
-                Ok(public) if public.len() == 32 => Ok(address),
-                _ => Err(InvalidInput(format!(
+            Self::Hexadecimal => Ok(AccountKey::Hexadecimal(address)),
+            Self::Solana => match bs58::decode(&address)
+                .into_vec()
+                .ok()
+                .and_then(|public| <[u8; 32]>::try_from(public).ok())
+            {
+                Some(public) => Ok(AccountKey::Solana { address, public }),
+                None => Err(InvalidInput(format!(
                     "{address} is not a Solana address; export it with --key-format hexadecimal"
                 ))
                 .into()),
@@ -86,7 +78,6 @@ impl KeyFormat {
         }
     }
 
-    /// Refuses a Solana encoding for a key on any curve but Ed25519.
     pub(crate) fn curve(self, curve: Curve) -> Result<Curve> {
         match (self, curve) {
             (Self::Solana, Curve::Ed25519) | (Self::Hexadecimal, _) => Ok(curve),
@@ -98,7 +89,6 @@ impl KeyFormat {
         }
     }
 
-    /// Parses a private key in this encoding into its 32 raw bytes.
     pub(crate) fn decode(self, text: &str) -> Result<Zeroizing<Vec<u8>>> {
         let key = match self {
             // Decode errors quote a character of the key, so they are not kept as a source.
@@ -129,16 +119,44 @@ impl KeyFormat {
     }
 }
 
+pub enum AccountKey {
+    Hexadecimal(String),
+    Solana { address: String, public: [u8; 32] },
+}
+
+impl AccountKey {
+    fn address(&self) -> &str {
+        match self {
+            Self::Hexadecimal(address) | Self::Solana { address, public: _ } => address,
+        }
+    }
+
+    fn encode(&self, key: Zeroizing<Vec<u8>>) -> Result<Zeroizing<String>> {
+        match self {
+            Self::Hexadecimal(_) => KeyFormat::Hexadecimal.encode(key),
+            Self::Solana { address, public } => {
+                if Ed25519Keypair::from_seed(seed(&key)?).public.0 != *public {
+                    return Err(ActivityError::new(
+                        ActivityErrorKind::MalformedResponse,
+                        format!("exported key does not derive Solana address {address}"),
+                    )
+                    .into());
+                }
+                KeyFormat::Solana.encode(key)
+            }
+        }
+    }
+}
+
 fn seed(key: &[u8]) -> Result<&[u8; 32]> {
     key.try_into()
         .map_err(|_wrong_length| InvalidInput("private key must be 32 bytes".into()).into())
 }
 
-/// Key material to export, with the request fields its activity takes.
 pub enum ExportTarget {
     Secret { id: Uuid, context: Vec<KeyValue> },
     Wallet(Uuid),
-    WalletAccount { address: String, format: KeyFormat },
+    WalletAccount(AccountKey),
     PrivateKey { id: Uuid, format: KeyFormat },
 }
 
@@ -147,13 +165,13 @@ impl ExportTarget {
         match self {
             Self::Secret { .. } => "secret.export",
             Self::Wallet(_) => "wallet.export",
-            Self::WalletAccount { .. } => "wallet.account.export",
+            Self::WalletAccount(_) => "wallet.account.export",
             Self::PrivateKey { .. } => "private-key.export",
         }
     }
 
     async fn submit(
-        &self,
+        &mut self,
         auth: &ResolvedAuth,
         command: &'static str,
         target_public_key: String,
@@ -170,7 +188,7 @@ impl ExportTarget {
                             secret_id: id.to_string(),
                             target_public_key,
                             encryption_suite: TransportEncryptionSuite::EnclaveEncryptV1,
-                            request_context: context.clone(),
+                            request_context: take(context),
                         }],
                     },
                 )
@@ -190,14 +208,14 @@ impl ExportTarget {
                 )
                 .await?
             }
-            Self::WalletAccount { address, format: _ } => {
+            Self::WalletAccount(account) => {
                 submit_activity(
                     auth,
                     command,
                     "export_wallet_account",
                     "ACTIVITY_TYPE_EXPORT_WALLET_ACCOUNT",
                     &ExportWalletAccountIntent {
-                        address: address.clone(),
+                        address: account.address().to_owned(),
                         target_public_key,
                     },
                 )
@@ -226,13 +244,12 @@ impl Display for ExportTarget {
         match self {
             Self::Secret { id, context: _ } => write!(f, "secret {id}"),
             Self::Wallet(id) => write!(f, "wallet {id}"),
-            Self::WalletAccount { address, format: _ } => write!(f, "wallet account {address}"),
+            Self::WalletAccount(account) => write!(f, "wallet account {}", account.address()),
             Self::PrivateKey { id, format: _ } => write!(f, "private key {id}"),
         }
     }
 }
 
-/// The file stem under which a target's pending export is saved.
 struct PendingStem<'a>(&'a ExportTarget);
 
 impl Display for PendingStem<'_> {
@@ -240,11 +257,10 @@ impl Display for PendingStem<'_> {
         match self.0 {
             ExportTarget::Secret { id, context: _ } => write!(f, "{id}"),
             ExportTarget::Wallet(id) => write!(f, "wallet-{id}"),
-            // Addresses are chain-specific strings, so hash them into a safe file name.
-            ExportTarget::WalletAccount { address, format: _ } => write!(
+            ExportTarget::WalletAccount(account) => write!(
                 f,
                 "wallet-account-{}",
-                hex::encode(Sha256::digest(address.as_bytes()))
+                hex::encode(Sha256::digest(account.address()))
             ),
             ExportTarget::PrivateKey { id, format: _ } => write!(f, "private-key-{id}"),
         }
@@ -258,7 +274,7 @@ impl ExportTarget {
         match self {
             Self::Secret { .. } => "secret",
             Self::Wallet(_) => "wallet",
-            Self::WalletAccount { .. } => "wallet account",
+            Self::WalletAccount(_) => "wallet account",
             Self::PrivateKey { .. } => "private key",
         }
     }
@@ -279,8 +295,8 @@ impl ExportTarget {
         match self {
             Self::Secret { id, context: _ } => json!({"secretId": id, "activity": activity}),
             Self::Wallet(id) => json!({"walletId": id, "activity": activity}),
-            Self::WalletAccount { address, format: _ } => {
-                json!({"address": address, "activity": activity})
+            Self::WalletAccount(account) => {
+                json!({"address": account.address(), "activity": activity})
             }
             Self::PrivateKey { id, format: _ } => {
                 json!({"privateKeyId": id, "activity": activity})
@@ -323,13 +339,11 @@ impl ExportTarget {
             Self::Wallet(_) => {
                 recipient.decrypt_wallet_mnemonic_phrase(bundle("exportWalletResult")?, org_id)?
             }
-            Self::WalletAccount { address, format } => format.encode(
+            Self::WalletAccount(account) => account.encode(
                 recipient.decrypt_private_key(bundle("exportWalletAccountResult")?, org_id)?,
-                Some(address),
             )?,
             Self::PrivateKey { id: _, format } => format.encode(
                 recipient.decrypt_private_key(bundle("exportPrivateKeyResult")?, org_id)?,
-                None,
             )?,
         };
         if value.is_empty() {
@@ -343,8 +357,9 @@ impl ExportTarget {
     }
 }
 
-/// Identifies the credential and endpoint that own a pending export.
-#[derive(Clone)]
+/// Identifies the credential and endpoint that own a pending export or import.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Binding {
     organization_id: Uuid,
     api_base_url: String,
@@ -368,8 +383,6 @@ impl Binding {
     }
 }
 
-/// Version 1 files record a secret export in `secretId`; version 2 files
-/// record any other export in `export`.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PendingExport {
@@ -387,7 +400,7 @@ struct PendingExport {
 }
 
 impl PendingExport {
-    async fn load(path: &Path, binding: &Binding) -> Result<Option<Self>> {
+    async fn load(path: &Path, binding: &Binding, target: &ExportTarget) -> Result<Option<Self>> {
         let bytes = match fs::read(path).await {
             Ok(bytes) => Zeroizing::new(bytes),
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -402,22 +415,32 @@ impl PendingExport {
                 error,
             )
         })?;
-        match (state.version, &state.secret_id, &state.export) {
-            (1, Some(_), None) | (2, None, Some(_)) => {}
-            (1 | 2, _, _) => {
-                return Err(InvalidInput(format!(
-                    "pending export state {} is malformed; delete it to start over",
-                    path.display()
-                ))
-                .into());
+        if !matches!(state.version, 1 | 2) {
+            return Err(InvalidInput(format!(
+                "pending export state {} has unsupported version {}",
+                path.display(),
+                state.version
+            ))
+            .into());
+        }
+        let recorded = match target {
+            ExportTarget::Secret { id, context: _ } => {
+                state.version == 1 && state.secret_id == Some(*id) && state.export.is_none()
             }
-            (version, _, _) => {
-                return Err(InvalidInput(format!(
-                    "pending export state {} has unsupported version {version}",
-                    path.display()
-                ))
-                .into());
+            ExportTarget::Wallet(_)
+            | ExportTarget::WalletAccount(_)
+            | ExportTarget::PrivateKey { .. } => {
+                state.version == 2
+                    && state.secret_id.is_none()
+                    && state.export.as_deref() == Some(target.to_string().as_str())
             }
+        };
+        if !recorded {
+            return Err(InvalidInput(format!(
+                "pending export state {} does not record an export of {target}; delete it to start over",
+                path.display()
+            ))
+            .into());
         }
         let mismatch: Option<(&str, &dyn Display, &dyn Display)> =
             if state.organization_id != binding.organization_id {
@@ -500,12 +523,12 @@ pub(crate) async fn export_value(
     quorum: &QuorumPublicKey,
     binding: Binding,
     auth: &ResolvedAuth,
-    target: ExportTarget,
+    mut target: ExportTarget,
 ) -> Result<Exported> {
     let command = target.command();
     let path = target.pending_path(pending_dir);
 
-    if let Some(state) = PendingExport::load(&path, &binding).await? {
+    if let Some(state) = PendingExport::load(&path, &binding, &target).await? {
         let fetched = query_activity(auth, &state.activity_id).await?;
         let record = match observed(command, target.record_data(fetched)) {
             Ok(record) => record,
@@ -556,7 +579,7 @@ pub(crate) async fn export_value(
         let (version, secret_id, export) = match &target {
             ExportTarget::Secret { id, context: _ } => (1, Some(*id), None),
             ExportTarget::Wallet(_)
-            | ExportTarget::WalletAccount { .. }
+            | ExportTarget::WalletAccount(_)
             | ExportTarget::PrivateKey { .. } => (2, None, Some(target.to_string())),
         };
         let state = PendingExport {
@@ -586,8 +609,6 @@ pub(crate) async fn export_value(
     })
 }
 
-/// Exports `target` and delivers its value to the new file `out`, or to the
-/// command output when `out` is absent.
 pub(crate) async fn export(
     auth: &ResolvedAuth,
     quorum: &QuorumPublicKey,
@@ -654,7 +675,6 @@ async fn deliver(
     }
 }
 
-/// Refuses an `--out` path that already exists, before any request is made.
 pub(crate) fn new_out_file(out: Option<PathBuf>) -> Result<Option<PathBuf>> {
     if let Some(path) = &out
         && symlink_metadata(path).is_ok()
@@ -664,8 +684,6 @@ pub(crate) fn new_out_file(out: Option<PathBuf>) -> Result<Option<PathBuf>> {
     Ok(out)
 }
 
-/// A command record whose human rendering is a bare decrypted value when one
-/// is present.
 pub struct SecretOutput {
     pub(crate) record: OperationOutput,
     pub(crate) plain: Option<Zeroizing<String>>,

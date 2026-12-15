@@ -22,7 +22,6 @@ mod sessions;
 mod skills;
 mod socket;
 mod ssh;
-mod tkcli;
 mod update;
 mod wallets;
 mod wire;

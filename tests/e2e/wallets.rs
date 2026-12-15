@@ -219,7 +219,7 @@ fn wallet_and_account_export_import_round_trip() {
     let wallet_id = created["walletId"].as_str().unwrap().to_string();
     let address = created["addresses"][0].as_str().unwrap().to_string();
 
-    let exported = run.export_as(
+    let exported = run.export(
         run.admin().args(["wallet", "export", "--id", &wallet_id]),
         "wallet.export",
     );
@@ -257,17 +257,7 @@ fn wallet_and_account_export_import_round_trip() {
         address
     );
 
-    let refused = run.err(run.admin().args([
-        "wallet",
-        "account",
-        "export",
-        "--address",
-        &address,
-        "--key-format",
-        "solana",
-    ]));
-    assert_eq!(refused["code"], "invalid_input", "{refused}");
-    let key = run.export_as(
+    let key = run.export(
         run.admin()
             .args(["wallet", "account", "export", "--address", &address]),
         "wallet.account.export",

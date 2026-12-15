@@ -46,20 +46,16 @@ pub enum WalletCommand {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Import a wallet from its mnemonic, read from a file, stdin, or a prompt.
+    /// Encrypt and import a mnemonic as a new wallet.
     ///
-    /// The mnemonic is encrypted locally; only ciphertext is sent. The new
-    /// wallet has no accounts until `wallet account create` adds them.
+    /// The new wallet has no accounts until `wallet account create` adds them.
     Import {
         /// Name of the new wallet.
         #[arg(long)]
         name: String,
-        /// File holding the mnemonic.
+        /// File holding the mnemonic; without it, the mnemonic is read from stdin or a no-echo prompt.
         #[arg(long)]
         from_file: Option<PathBuf>,
-        /// Approved init-import activity to continue instead of starting a new one.
-        #[arg(long)]
-        init_activity_id: Option<Uuid>,
     },
     /// Manage wallet accounts.
     Account {
@@ -113,10 +109,7 @@ pub enum PreparedWalletCommand {
         target: ExportTarget,
         out: Option<PathBuf>,
     },
-    Import {
-        target: ImportTarget,
-        init_activity_id: Option<Uuid>,
-    },
+    Import(ImportTarget),
 }
 
 pub enum WalletQuery {
@@ -167,17 +160,12 @@ impl WalletCommand {
                 target: ExportTarget::Wallet(id),
                 out: new_out_file(out)?,
             },
-            Self::Import {
-                name,
-                from_file,
-                init_activity_id,
-            } => PreparedWalletCommand::Import {
-                target: ImportTarget::Wallet {
+            Self::Import { name, from_file } => {
+                PreparedWalletCommand::Import(ImportTarget::Wallet {
                     name,
-                    mnemonic: read_value(from_file.as_deref(), non_interactive, "Mnemonic: ")?,
-                },
-                init_activity_id,
-            },
+                    mnemonic: read_value(from_file.as_deref(), non_interactive, "mnemonic")?,
+                })
+            }
             Self::Account {
                 command:
                     AccountCommand::Export {
@@ -186,10 +174,7 @@ impl WalletCommand {
                         out,
                     },
             } => PreparedWalletCommand::Export {
-                target: ExportTarget::WalletAccount {
-                    address: key_format.account_address(address)?,
-                    format: key_format,
-                },
+                target: ExportTarget::WalletAccount(key_format.account(address)?),
                 out: new_out_file(out)?,
             },
             Self::Account {
@@ -241,10 +226,7 @@ impl PreparedWalletCommand {
                 let quorum = quorum_for(auth.api_base_url.as_str())?;
                 export(&auth, &quorum, target, out).await
             }
-            Self::Import {
-                target,
-                init_activity_id,
-            } => import(auth, target, init_activity_id).await.map(Into::into),
+            Self::Import(target) => import(auth, target).await.map(Into::into),
         }
     }
 }

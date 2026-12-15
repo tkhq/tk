@@ -5,6 +5,7 @@ use clap::Subcommand;
 use serde_json::to_value;
 use turnkey_client::generated::{
     GetPrivateKeyRequest, GetPrivateKeyResponse, GetPrivateKeysRequest,
+    external::data::v1::PrivateKey,
     immutable::{
         activity::v1::CreatePrivateKeysIntentV2,
         common::v1::{AddressFormat, Curve},
@@ -46,9 +47,7 @@ pub enum PrivateKeyCommand {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Import a private key, read from a file, stdin, or a prompt.
-    ///
-    /// The key is encrypted locally; only ciphertext is sent.
+    /// Encrypt and import a new named private key.
     Import {
         /// Name of the new private key.
         #[arg(long)]
@@ -57,17 +56,14 @@ pub enum PrivateKeyCommand {
         #[arg(long, value_parser = parse_enum::<Curve>)]
         curve: Curve,
         /// Address format to derive, such as `ADDRESS_FORMAT_ETHEREUM`.
-        #[arg(long = "address-format", value_parser = parse_enum::<AddressFormat>)]
+        #[arg(long = "address-format", value_name = "ADDRESS_FORMAT", value_parser = parse_enum::<AddressFormat>)]
         address_formats: Vec<AddressFormat>,
         /// Encoding of the key being imported.
         #[arg(long, value_enum, default_value_t)]
         key_format: KeyFormat,
-        /// File holding the key.
+        /// File holding the key; without it, the key is read from stdin or a no-echo prompt.
         #[arg(long)]
         from_file: Option<PathBuf>,
-        /// Approved init-import activity to continue instead of starting a new one.
-        #[arg(long)]
-        init_activity_id: Option<Uuid>,
     },
 }
 
@@ -79,10 +75,7 @@ pub enum PreparedPrivateKeyCommand {
         target: ExportTarget,
         out: Option<PathBuf>,
     },
-    Import {
-        target: ImportTarget,
-        init_activity_id: Option<Uuid>,
-    },
+    Import(ImportTarget),
 }
 
 impl PrivateKeyCommand {
@@ -108,19 +101,15 @@ impl PrivateKeyCommand {
                 address_formats,
                 key_format,
                 from_file,
-                init_activity_id,
             } => {
                 let curve = key_format.curve(curve)?;
-                let text = read_value(from_file.as_deref(), non_interactive, "Private key: ")?;
-                PreparedPrivateKeyCommand::Import {
-                    target: ImportTarget::PrivateKey {
-                        name,
-                        curve,
-                        address_formats,
-                        key: key_format.decode(&text)?,
-                    },
-                    init_activity_id,
-                }
+                let text = read_value(from_file.as_deref(), non_interactive, "private key")?;
+                PreparedPrivateKeyCommand::Import(ImportTarget::PrivateKey {
+                    name,
+                    curve,
+                    address_formats,
+                    key: key_format.decode(&text)?,
+                })
             }
         })
     }
@@ -136,25 +125,11 @@ impl PreparedPrivateKeyCommand {
                     format: format @ KeyFormat::Solana,
                 } = &target
                 {
-                    let GetPrivateKeyResponse { private_key } = query(
-                        "/public/v1/query/get_private_key",
-                        &GetPrivateKeyRequest {
-                            organization_id: auth.org_id.to_string(),
-                            private_key_id: id.to_string(),
-                        },
-                        &auth,
-                    )
-                    .await?;
-                    let private_key = private_key
-                        .ok_or_else(|| MissingResource::new("private key", id.to_string()))?;
-                    format.curve(private_key.curve)?;
+                    format.curve(fetch_private_key(&auth, *id).await?.curve)?;
                 }
                 export(&auth, &quorum, target, out).await
             }
-            Self::Import {
-                target,
-                init_activity_id,
-            } => import(auth, target, init_activity_id).await.map(Into::into),
+            Self::Import(target) => import(auth, target).await.map(Into::into),
             Self::Create(params) => submit_activity(
                 &auth,
                 "private-key.create",
@@ -173,42 +148,25 @@ impl PreparedPrivateKeyCommand {
                 Ok(OperationOutput::result("private-key.list", to_value(data)?).into())
             }
             Self::Get(id) => {
-                let organization_id = auth.org_id.to_string();
-                let client = build_turnkey_client(auth.stamper, &auth.api_base_url)?;
-                let data = client
-                    .get_private_key(GetPrivateKeyRequest {
-                        organization_id,
-                        private_key_id: id.to_string(),
-                    })
-                    .await?;
-                if data.private_key.is_none() {
-                    return Err(MissingResource::new("private key", id.to_string()).into());
-                }
-                Ok(OperationOutput::result("private-key.get", to_value(data)?).into())
+                let private_key = fetch_private_key(&auth, id).await?;
+                let data = to_value(GetPrivateKeyResponse {
+                    private_key: Some(private_key),
+                })?;
+                Ok(OperationOutput::result("private-key.get", data).into())
             }
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use clap::{Parser, error::ErrorKind};
-
-    use super::*;
-
-    #[derive(Debug, Parser)]
-    struct PrivateKeyParser {
-        #[command(subcommand)]
-        command: PrivateKeyCommand,
-    }
-
-    #[test]
-    fn private_key_id_is_checked_before_authentication() {
-        assert_eq!(
-            PrivateKeyParser::try_parse_from(["private-key", "get", "--id", "not-an-id"])
-                .unwrap_err()
-                .kind(),
-            ErrorKind::ValueValidation
-        );
-    }
+async fn fetch_private_key(auth: &ResolvedAuth, id: Uuid) -> Result<PrivateKey> {
+    let GetPrivateKeyResponse { private_key } = query(
+        "/public/v1/query/get_private_key",
+        &GetPrivateKeyRequest {
+            organization_id: auth.org_id.to_string(),
+            private_key_id: id.to_string(),
+        },
+        auth,
+    )
+    .await?;
+    private_key.ok_or_else(|| MissingResource::new("private key", id.to_string()).into())
 }

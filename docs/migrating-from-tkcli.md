@@ -1,33 +1,17 @@
 # Migrating from tkcli
 
 `tk` replaces the Go `turnkey` CLI (tkcli). This page maps each tkcli command
-to its `tk` equivalent and moves an existing tkcli API key into a profile.
+and flag to its `tk` equivalent.
 
 ## Keys
 
-> [!WARNING]
-> **Create a new key rather than copying a tkcli key.** A copied key keeps
-> whatever exposure it had under tkcli, and its private key sits in both
-> tkcli's files and `tk`'s credential file until you delete tkcli's. Copy a key
-> with `--from-tkcli` only at your own risk.
-
 ```bash
-# Recommended: generate a new key, register it as authentication describes, then delete the tkcli key from Turnkey.
+# Generate a new key, register it as authentication describes, then delete the tkcli key from Turnkey.
 tk profile create --profile-name admin --organization-id ORG_UUID
-# At your own risk, copy a tkcli key instead; pass what you passed to tkcli's -k.
-tk profile create --profile-name admin --from-tkcli default
-tk profile create --profile-name ci --from-tkcli ./keys/ci.private
-tk login --profile-name admin
 ```
 
-A name resolves under `$XDG_CONFIG_HOME/turnkey/keys/`, or
-`~/.config/turnkey/keys/` when that is unset, and anything containing `/` is a
-path, as in tkcli's
-[key store](https://github.com/tkhq/go-sdk/blob/v0.17.0/pkg/store/local/local.go#L263-L283).
-The key is checked against its `.public` file, the organization comes from its
-`.meta` file, and tkcli's files are never modified, so both CLIs work until the
-key is deleted from Turnkey. Only P-256 keys carry over; for a `secp256k1` or
-`ed25519` key, create a new one with `tk profile create` as in
+`tk` never reads tkcli's key store. Create a new key rather than copying a
+tkcli key, which would keep whatever exposure it had under tkcli; see
 [authentication](./authentication.md).
 
 ## Commands
@@ -52,30 +36,15 @@ key is deleted from Turnkey. Only P-256 keys carry over; for a `secp256k1` or
 | `curves list`, `address-formats list`, `transaction-types list` | none: pass the API's enum names, such as `CURVE_SECP256K1` |
 | `version` | `tk --version` |
 
-| tkcli global flag | tk |
+| tkcli flag | tk |
 |---|---|
 | `--key-name`, `-k` | `--profile` or `TK_PROFILE` |
 | `--organization` | `--organization-id`, or the profile's organization |
 | `--host` | `--api-base-url` |
 | `--output` | `--message-format`; there is no YAML, so pipe JSON through `yq` |
 | `--keys-folder`, `--encryption-keys-folder` | none: credentials live under `~/.config/turnkey/tk/` |
+| `--user` on export and import | none: the user comes from the credential |
+| `--solana-address` | none: `--key-format solana` derives the public half from the key |
 
-## Export and import
-
-tkcli exported in three steps: generate an encryption key, export a bundle to
-a file, and decrypt it. Import took four: init-import, encrypt with
-`--key-format`, import the bundle, and pass `--user` throughout. `tk` does
-each in one command:
-
-```bash
-tk wallet export --id WALLET_ID --out ./mnemonic.txt
-tk private-key export --id PRIVATE_KEY_ID --key-format solana
-tk wallet import --name restored --from-file ./mnemonic.txt
-```
-
-`tk` encrypts to a one-time key that is never written to disk unless the
-activity goes `pending`, verifies the enclave signature before decrypting,
-and takes the user from the credential. tkcli's `--solana-address` is not
-needed: `--key-format solana` derives the public half from the key. Exports
-take IDs or addresses, not names; find an ID with `list`. See
-[resources](./resources.md#export-and-import).
+Each tkcli export or import sequence is one `tk` command that takes IDs or
+addresses rather than names; see [resources](./resources.md#export-and-import).

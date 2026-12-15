@@ -22,9 +22,8 @@ use uuid::Uuid;
 
 use crate::{config::E2eConfig, policy_helpers::user_consensus};
 
-const SCRUBBED: [&str; 11] = [
+const SCRUBBED: [&str; 10] = [
     "HOME",
-    "XDG_CONFIG_HOME",
     "TK_PROFILE",
     "TK_NON_INTERACTIVE",
     "TK_GPG_PROGRAM",
@@ -255,15 +254,18 @@ impl Run {
         cmd
     }
 
-    /// Admin key scoped to the parent organization.
-    /// Targets the parent organization, for commands that only it can run.
-    pub(crate) fn parent(&self) -> Command {
+    fn root_of(&self, org: &str) -> Command {
         Self::with_bundle(
             self.cli(),
-            &self.config.organization_id.to_string(),
+            org,
             &self.config.public_key,
             &self.config.private_key.0,
         )
+    }
+
+    /// Admin key scoped to the parent organization.
+    pub(crate) fn parent(&self) -> Command {
+        self.root_of(&self.config.organization_id.to_string())
     }
 
     fn admin_at(&self, base: &str) -> Command {
@@ -485,14 +487,9 @@ impl Run {
         }
     }
 
-    /// Runs `secret export` until it delivers the value, handling approval
+    /// Runs an export `command` until it delivers the value, handling approval
     /// and transient activity failures.
-    pub(crate) fn export(&self, cmd: &mut Command) -> Value {
-        self.export_as(cmd, "secret.export")
-    }
-
-    /// Runs an export command named `command` until it delivers the value.
-    pub(crate) fn export_as(&self, cmd: &mut Command, command: &str) -> Value {
+    pub(crate) fn export(&self, cmd: &mut Command, command: &str) -> Value {
         for attempt in 1..=ATTEMPTS {
             let (exit, record, stdout) = self.attempt(cmd);
             if exit != Some(0) {
@@ -969,14 +966,7 @@ impl Run {
     /// Deletes a sub-organization rooted by the admin key, re-submitting server-side failures.
     pub(crate) fn delete_sub_organization(&self, sub_org: &str) {
         self.submit_activity_as(
-            &|| {
-                Self::with_bundle(
-                    self.cli(),
-                    sub_org,
-                    &self.config.public_key,
-                    &self.config.private_key.0,
-                )
-            },
+            &|| self.root_of(sub_org),
             "/public/v1/submit/delete_sub_organization",
             "ACTIVITY_TYPE_DELETE_SUB_ORGANIZATION",
             sub_org,

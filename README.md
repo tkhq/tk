@@ -86,13 +86,12 @@ Running background agents:
 Foundations:
 
 - [Authentication](./docs/authentication.md): profiles and the environment bundle
-- [Resources](./docs/resources.md): users, policies, API keys, and wallets
+- [Resources](./docs/resources.md): users, policies, API keys, wallets, private keys, and sub-organizations
 - [Activities](./docs/activities.md): inspect, approve, reject, and wait
 - [Signing](./docs/signing.md): payloads and serialized transactions
 - [Raw requests](./docs/requests.md): sign and send an exact request body
 - [Skills](./docs/skills.md): the agent skills package embedded in the binary
 - [Command reference](./docs/commands.md): every command and flag, generated from the parser
-- [Migrating from tkcli](./docs/migrating-from-tkcli.md): tkcli commands, flags, and keys in `tk`
 
 ## Contact us
 

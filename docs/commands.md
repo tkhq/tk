@@ -718,7 +718,7 @@ Subcommands:
 - [`tk wallet create`](#tk-wallet-create): Create a wallet from a `CreateWalletIntent` parameters object
 - [`tk wallet update`](#tk-wallet-update): Update a wallet from an `UpdateWalletIntent` parameters object
 - [`tk wallet export`](#tk-wallet-export): Export a wallet's mnemonic
-- [`tk wallet import`](#tk-wallet-import): Import a wallet from its mnemonic, read from a file, stdin, or a prompt
+- [`tk wallet import`](#tk-wallet-import): Encrypt and import a mnemonic as a new wallet
 - [`tk wallet account`](#tk-wallet-account): Manage wallet accounts
 
 #### `tk wallet list`
@@ -790,7 +790,7 @@ tk wallet export [OPTIONS] --id <ID>
 
 #### `tk wallet import`
 
-Import a wallet from its mnemonic, read from a file, stdin, or a prompt
+Encrypt and import a mnemonic as a new wallet
 
 ```
 tk wallet import [OPTIONS] --name <NAME>
@@ -799,8 +799,7 @@ tk wallet import [OPTIONS] --name <NAME>
 | Argument | Notes | Description |
 |---|---|---|
 | `--name <NAME>` | required | Name of the new wallet |
-| `--from-file <FROM_FILE>` |  | File holding the mnemonic |
-| `--init-activity-id <INIT_ACTIVITY_ID>` |  | Approved init-import activity to continue instead of starting a new one |
+| `--from-file <FROM_FILE>` |  | File holding the mnemonic; without it, the mnemonic is read from stdin or a no-echo prompt |
 
 #### `tk wallet account`
 
@@ -951,7 +950,7 @@ Subcommands:
 - [`tk private-key get`](#tk-private-key-get): Fetch one private key by ID
 - [`tk private-key create`](#tk-private-key-create): Create private keys from a `CreatePrivateKeysIntentV2` parameters object
 - [`tk private-key export`](#tk-private-key-export): Export a private key
-- [`tk private-key import`](#tk-private-key-import): Import a private key, read from a file, stdin, or a prompt
+- [`tk private-key import`](#tk-private-key-import): Encrypt and import a new named private key
 
 #### `tk private-key list`
 
@@ -1006,7 +1005,7 @@ tk private-key export [OPTIONS] --id <ID>
 
 #### `tk private-key import`
 
-Import a private key, read from a file, stdin, or a prompt
+Encrypt and import a new named private key
 
 ```
 tk private-key import [OPTIONS] --name <NAME> --curve <CURVE>
@@ -1016,10 +1015,9 @@ tk private-key import [OPTIONS] --name <NAME> --curve <CURVE>
 |---|---|---|
 | `--name <NAME>` | required | Name of the new private key |
 | `--curve <CURVE>` | required | Curve of the key, such as `CURVE_SECP256K1` |
-| `--address-format <ADDRESS_FORMATS> (repeatable)` |  | Address format to derive, such as `ADDRESS_FORMAT_ETHEREUM` |
+| `--address-format <ADDRESS_FORMAT> (repeatable)` |  | Address format to derive, such as `ADDRESS_FORMAT_ETHEREUM` |
 | `--key-format <KEY_FORMAT>` | default `hexadecimal`; one of `hexadecimal`, `solana` | Encoding of the key being imported |
-| `--from-file <FROM_FILE>` |  | File holding the key |
-| `--init-activity-id <INIT_ACTIVITY_ID>` |  | Approved init-import activity to continue instead of starting a new one |
+| `--from-file <FROM_FILE>` |  | File holding the key; without it, the key is read from stdin or a no-echo prompt |
 
 ### `tk secret`
 
@@ -1477,11 +1475,6 @@ tk profile create [OPTIONS]
 |---|---|---|
 | `--profile-name <NAME>` | default `default` | Name for the new profile |
 | `--api-key-file <API_KEY_FILE>` |  | Existing P256 credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ instead of generating one |
-| `--from-tkcli <KEY>` |  | tkcli API key to copy instead of generating one, named as for tkcli's `-k`: a key name, or a path to its `.private` file |
-
-Constraints:
-
-- `--from-tkcli` conflicts with `--api-key-file`
 
 #### `tk profile list`
 

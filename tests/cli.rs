@@ -354,3 +354,74 @@ For more information, try '--help'."#,
         format!("{hosts_flag}:1: invalid host key: {invalid_chain}"),
     );
 }
+
+#[test]
+fn solana_key_format_is_refused_before_authentication() {
+    let home = tempfile::tempdir().expect("temporary home");
+    let ethereum = "0x00000000219ab540356cBB839Cbe05303d7705Fa";
+    for (arguments, message) in [
+        (
+            vec![
+                "private-key",
+                "import",
+                "--name",
+                "k",
+                "--curve",
+                "CURVE_SECP256K1",
+                "--key-format",
+                "solana",
+            ],
+            "--key-format solana needs a CURVE_ED25519 key, not CURVE_SECP256K1".to_owned(),
+        ),
+        (
+            vec![
+                "wallet",
+                "account",
+                "export",
+                "--address",
+                ethereum,
+                "--key-format",
+                "solana",
+            ],
+            format!("{ethereum} is not a Solana address; export it with --key-format hexadecimal"),
+        ),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tk"));
+        let output = command
+            .arg("--message-format=json")
+            .args(&arguments)
+            .env("HOME", home.path())
+            .env_remove("TK_PROFILE")
+            .env_remove("TURNKEY_ORGANIZATION_ID")
+            .env_remove("TURNKEY_API_PUBLIC_KEY")
+            .env_remove("TURNKEY_API_PRIVATE_KEY")
+            .assert()
+            .code(1)
+            .get_output()
+            .stdout
+            .clone();
+        let record: Value = serde_json::from_slice(&output).expect("runtime error is JSON");
+        assert_eq!(record["code"], "invalid_input", "{arguments:?}");
+        assert_eq!(record["message"], message, "{arguments:?}");
+    }
+}
+
+#[test]
+fn private_key_ids_are_usage_errors() {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tk"));
+    let output = command
+        .args([
+            "--message-format=json",
+            "private-key",
+            "get",
+            "--id",
+            "not-an-id",
+        ])
+        .assert()
+        .code(2)
+        .get_output()
+        .stdout
+        .clone();
+    let record: Value = serde_json::from_slice(&output).expect("usage error is JSON");
+    assert_eq!(record["code"], "usage_error");
+}
