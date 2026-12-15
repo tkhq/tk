@@ -197,62 +197,53 @@ fn profile_names_that_leave_their_directory_are_usage_errors() {
     assert!(written.is_empty(), "{written:?}");
 }
 
-fn registry_load_error(contents: &str) -> Result<(Value, String), Box<dyn Error>> {
-    let home = tempfile::tempdir()?;
-    let registry = home.path().join(".config/turnkey/tk.config.toml");
-    fs::create_dir_all(registry.parent().ok_or("registry has no directory")?)?;
-    fs::write(&registry, contents)?;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tk"));
-    let output = command
-        .args(["--message-format=json", "profile", "list"])
-        .env("HOME", home.path())
-        .env_remove("TK_PROFILE")
-        .assert()
-        .code(1)
-        .get_output()
-        .stdout
-        .clone();
-    Ok((
-        serde_json::from_slice(&output)?,
-        registry.display().to_string(),
-    ))
-}
-
 #[test]
-fn registry_profile_name_error_names_the_registry_to_fix() -> Result<(), Box<dyn Error>> {
-    let (record, registry) = registry_load_error(
-        r#"version = 1
+fn registry_load_errors_name_the_registry_to_fix() -> Result<(), Box<dyn Error>> {
+    for (contents, code, prefix) in [
+        (
+            r#"version = 1
 
 [profiles."my agent"]
 organization_id = "00000000-0000-4000-8000-000000000000"
 api_key_file = "/nonexistent/key.json"
 "#,
-    )?;
-    assert_eq!(record["code"], "invalid_input");
-    assert_eq!(
-        record["message"],
-        format!(
-            "profile name \"my agent\" must be 1 to 128 lowercase ASCII letters, digits, `-`, `_`, or `.`, and must not start with `.`; rename or remove it in {registry}"
-        )
-    );
-    Ok(())
-}
-
-#[test]
-fn future_registry_version_is_reported_before_its_profiles_are_read() -> Result<(), Box<dyn Error>>
-{
-    for contents in [
-        r#"version = 2
+            "invalid_input",
+            r#"profile name "my agent" must be 1 to 128 lowercase ASCII letters, digits, `-`, `_`, or `.`, and must not start with `.`; rename or remove it in "#,
+        ),
+        (
+            r#"version = 2
 profiles = []
 "#,
-        r#"version = 2
+            "command_error",
+            "unsupported registry version 2 in ",
+        ),
+        (
+            r#"version = 2
 active_profile = 3
 "#,
+            "command_error",
+            "unsupported registry version 2 in ",
+        ),
     ] {
-        let (record, registry) = registry_load_error(contents)?;
+        let home = tempfile::tempdir()?;
+        let registry = home.path().join(".config/turnkey/tk.config.toml");
+        fs::create_dir_all(registry.parent().ok_or("registry has no directory")?)?;
+        fs::write(&registry, contents)?;
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tk"));
+        let output = command
+            .args(["--message-format=json", "profile", "list"])
+            .env("HOME", home.path())
+            .env_remove("TK_PROFILE")
+            .assert()
+            .code(1)
+            .get_output()
+            .stdout
+            .clone();
+        let record: Value = serde_json::from_slice(&output)?;
+        assert_eq!(record["code"], code, "{contents}");
         assert_eq!(
             record["message"],
-            format!("unsupported registry version 2 in {registry}"),
+            format!("{prefix}{}", registry.display()),
             "{contents}"
         );
     }
