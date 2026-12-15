@@ -153,6 +153,16 @@ Default guidance for coding-agent runs in this repository.
 - Treat serialized TOML and JSON shapes as compatibility boundaries. Keep
   runtime types distinct from persisted schemas when a migration needs
   different fields, and make migration timing and write-back behavior explicit.
+- Never build a filesystem path by joining text from a flag, environment
+  variable, config file, or API response onto a directory with `Path::join`,
+  `PathBuf::push`, or `format!`: `../x` or `/abs` escapes the directory.
+  Parse the text into a type that implements `PathSegment`, and build the
+  path with `path_segment::child` or `path_segment::json_file`. Implement
+  `PathSegment` only for a type whose parser guarantees every value renders
+  as exactly one normal path component, as `Uuid`, `CompressedPublicKey`,
+  and `ProfileName` do; a `String` wrapper that accepts arbitrary text never
+  qualifies. A value the user supplies as a path, such as `--api-key-file`,
+  is exempt: the user chose where it points.
 - Keep missing data distinct from malformed data. Default only for intentional
   absence; surface malformed persisted or API values with the field, path, and
   operation needed to diagnose them.

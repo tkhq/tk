@@ -16,6 +16,7 @@ use crate::{
     auth::{Profile, build_turnkey_client, read_key, saved_profile, whoami},
     errors::{MissingResource, SessionExpiring},
     operations::{OperationOutput, unix_now},
+    profile_name::ProfileName,
     resources::expires_at_unix_ms,
 };
 
@@ -25,7 +26,7 @@ const COMMAND: &str = "session.status";
 pub struct StatusArgs {
     /// Saved profile to inspect.
     #[arg(long = "profile-name")]
-    name: String,
+    name: ProfileName,
     /// Fail with `session_expiring` when less than this remains.
     #[arg(long, default_value = "48h")]
     warn_before: ExpiresIn,

@@ -158,6 +158,46 @@ fn empty_ssh_registry_is_an_invalid_input() {
 }
 
 #[test]
+fn profile_names_that_leave_their_directory_are_usage_errors() {
+    let home = tempfile::tempdir().expect("temporary home");
+    let organization_id = "00000000-0000-4000-8000-000000000000";
+    for name in ["../../escaped", "/tmp/escaped", "a/b", ".."] {
+        for arguments in [
+            vec!["session", "request", "--profile-name", name],
+            vec!["session", "activate", "--profile-name", name],
+            vec![
+                "profile",
+                "create",
+                "--profile-name",
+                name,
+                "--organization-id",
+                organization_id,
+            ],
+            vec!["whoami", "--profile", name],
+        ] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_tk"));
+            command
+                .env("HOME", home.path())
+                .env_remove("TK_PROFILE")
+                .args(&arguments)
+                .assert()
+                .code(2);
+        }
+        let mut environment = Command::new(env!("CARGO_BIN_EXE_tk"));
+        environment
+            .env("HOME", home.path())
+            .env("TK_PROFILE", name)
+            .arg("whoami")
+            .assert()
+            .code(2);
+    }
+    let written: Vec<_> = fs::read_dir(home.path())
+        .expect("read temporary home")
+        .collect();
+    assert!(written.is_empty(), "{written:?}");
+}
+
+#[test]
 fn usage_errors_follow_the_json_protocol() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tk"));
     let result = command

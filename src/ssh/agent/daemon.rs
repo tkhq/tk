@@ -408,7 +408,7 @@ fn select_keys(
 fn forwarded_auth_arguments(options: &AuthOptions) -> Vec<OsString> {
     let mut forwarded = Vec::new();
     if let Some(profile) = options.profile() {
-        forwarded.push(flag("--profile", profile));
+        forwarded.push(flag("--profile", profile.as_str()));
     }
     if let Some(organization_id) = options.organization_id() {
         forwarded.push(flag("--organization-id", organization_id.to_string()));

@@ -13,6 +13,7 @@ use crate::{
         state_dir,
     },
     operations::OperationOutput,
+    path_segment::json_file,
     sessions::public_key::CompressedPublicKey,
 };
 
@@ -87,7 +88,7 @@ async fn managed_path(public_key: &CompressedPublicKey) -> Result<PathBuf> {
     let dir = fs::canonicalize(&dir)
         .await
         .with_context(|| format!("resolve {}", dir.display()))?;
-    Ok(dir.join(format!("{public_key}.json")))
+    Ok(json_file(&dir, public_key))
 }
 
 fn encode(key: &TurnkeyP256ApiKey, public_key: &CompressedPublicKey) -> Result<Zeroizing<Vec<u8>>> {

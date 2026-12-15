@@ -4,8 +4,10 @@
 
 use std::{
     ffi::OsString,
+    fmt::{self, Display, Formatter},
     io::ErrorKind,
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
 use anyhow::{Context, Result};
@@ -18,6 +20,7 @@ use zeroize::Zeroizing;
 use crate::{
     auth::parse_key,
     errors::{InvalidInput, Malformed, MissingCredentialFile},
+    path_segment::{PathSegment, child},
 };
 
 /// A tkcli P-256 API key and the organization its metadata names, if exactly one.
@@ -31,13 +34,49 @@ struct Metadata {
     organizations: Option<Vec<Uuid>>,
 }
 
-/// Loads the key tkcli's `-k` flag would: a value containing `/` is a path,
+/// A key as tkcli's `-k` flag names it: a value containing `/` is a path,
 /// with or without `.private`; anything else is a name in tkcli's key directory.
-pub(crate) async fn load(key: &str) -> Result<TkcliKey> {
-    let base = if key.contains('/') {
-        PathBuf::from(key.strip_suffix(".private").unwrap_or(key))
-    } else {
-        keys_dir()?.join(key)
+#[derive(Clone, Debug)]
+pub(crate) enum KeyRef {
+    Path(PathBuf),
+    Name(KeyName),
+}
+
+/// A key name in tkcli's key directory; always exactly one path component.
+#[derive(Clone, Debug)]
+pub(crate) struct KeyName(String);
+
+impl FromStr for KeyRef {
+    type Err = InvalidInput;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text.contains('/') {
+            return Ok(Self::Path(PathBuf::from(
+                text.strip_suffix(".private").unwrap_or(text),
+            )));
+        }
+        if matches!(text, "" | "." | "..") || text.contains(['\\', '\0']) {
+            return Err(InvalidInput(format!(
+                "{text:?} is neither a tkcli key name nor a path"
+            )));
+        }
+        Ok(Self::Name(KeyName(text.to_owned())))
+    }
+}
+
+impl Display for KeyName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PathSegment for KeyName {}
+
+/// Loads the key tkcli's `-k` flag would.
+pub(crate) async fn load(key: KeyRef) -> Result<TkcliKey> {
+    let base = match key {
+        KeyRef::Path(path) => path,
+        KeyRef::Name(name) => child(&keys_dir()?, &name),
     };
     let private_path = with_extension(&base, "private");
     let private = Zeroizing::new(read(&private_path).await?);

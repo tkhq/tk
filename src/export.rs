@@ -33,6 +33,8 @@ use crate::{
     auth::{ResolvedAuth, SecureCreateError, secure_create, secure_create_dir_all, state_dir},
     errors::{ActivityError, ActivityErrorKind, InvalidInput, Malformed},
     operations::{OperationOutput, observed, query_activity, submit_activity},
+    path_segment::{PathSegment, child, json_file},
+    sessions::public_key::CompressedPublicKey,
 };
 
 const NEXT_STEP: &str = "After approval, run the same export command again.";
@@ -230,6 +232,27 @@ impl Display for ExportTarget {
     }
 }
 
+/// The file stem under which a target's pending export is saved.
+struct PendingStem<'a>(&'a ExportTarget);
+
+impl Display for PendingStem<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            ExportTarget::Secret { id, context: _ } => write!(f, "{id}"),
+            ExportTarget::Wallet(id) => write!(f, "wallet-{id}"),
+            // Addresses are chain-specific strings, so hash them into a safe file name.
+            ExportTarget::WalletAccount { address, format: _ } => write!(
+                f,
+                "wallet-account-{}",
+                hex::encode(Sha256::digest(address.as_bytes()))
+            ),
+            ExportTarget::PrivateKey { id, format: _ } => write!(f, "private-key-{id}"),
+        }
+    }
+}
+
+impl PathSegment for PendingStem<'_> {}
+
 impl ExportTarget {
     fn noun(&self) -> &'static str {
         match self {
@@ -241,17 +264,7 @@ impl ExportTarget {
     }
 
     fn pending_path(&self, dir: &Path) -> PathBuf {
-        let file = match self {
-            Self::Secret { id, context: _ } => format!("{id}.json"),
-            Self::Wallet(id) => format!("wallet-{id}.json"),
-            // Addresses are chain-specific strings, so hash them into a safe file name.
-            Self::WalletAccount { address, format: _ } => format!(
-                "wallet-account-{}.json",
-                hex::encode(Sha256::digest(address.as_bytes()))
-            ),
-            Self::PrivateKey { id, format: _ } => format!("private-key-{id}.json"),
-        };
-        dir.join(file)
+        json_file(dir, &PendingStem(self))
     }
 
     /// Builds the export result while retaining ciphertext for decryption.
@@ -335,7 +348,7 @@ impl ExportTarget {
 pub(crate) struct Binding {
     organization_id: Uuid,
     api_base_url: String,
-    api_public_key: String,
+    api_public_key: CompressedPublicKey,
 }
 
 impl Binding {
@@ -343,15 +356,15 @@ impl Binding {
         Self {
             organization_id: auth.org_id,
             api_base_url: auth.api_base_url.as_str().trim_end_matches('/').to_owned(),
-            api_public_key: hex::encode(auth.stamper.compressed_public_key()),
+            api_public_key: CompressedPublicKey::from(&auth.stamper),
         }
     }
 
     pub(crate) fn pending_dir(&self, state: &Path) -> PathBuf {
-        state
-            .join("secrets/pending")
-            .join(self.organization_id.to_string())
-            .join(&self.api_public_key)
+        child(
+            &child(&state.join("secrets/pending"), &self.organization_id),
+            &self.api_public_key,
+        )
     }
 }
 
@@ -363,7 +376,7 @@ struct PendingExport {
     version: u32,
     organization_id: Uuid,
     api_base_url: String,
-    api_public_key: String,
+    api_public_key: CompressedPublicKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     secret_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

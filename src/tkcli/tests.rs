@@ -29,8 +29,10 @@ impl Fixture {
         Self { dir, public_key }
     }
 
-    fn path(&self, suffix: &str) -> String {
+    fn path(&self, suffix: &str) -> KeyRef {
         format!("{}/ci{suffix}", self.dir.path().display())
+            .parse()
+            .unwrap()
     }
 }
 
@@ -43,7 +45,7 @@ async fn a_p256_key_loads_by_path_with_or_without_its_extension() {
     let meta = format!(r#"{{"name":"ci","organizations":["{ORG}"],"public_key":"","scheme":""}}"#);
     let fixture = Fixture::new(":p256", Some(&meta));
     for path in [fixture.path(""), fixture.path(".private")] {
-        let loaded = load(&path).await.unwrap();
+        let loaded = load(path).await.unwrap();
         assert_eq!(public_key(&loaded.key), fixture.public_key);
         assert_eq!(loaded.organization_id, Some(ORG.parse().unwrap()));
     }
@@ -59,14 +61,14 @@ async fn metadata_without_exactly_one_organization_names_none() {
         )),
     ] {
         let fixture = Fixture::new("", meta.as_deref());
-        assert_eq!(load(&fixture.path("")).await.unwrap().organization_id, None);
+        assert_eq!(load(fixture.path("")).await.unwrap().organization_id, None);
     }
 }
 
 #[tokio::test]
 async fn other_curves_mismatched_pairs_and_bad_metadata_are_refused() {
     let secp = Fixture::new(":secp256k1", None);
-    let error = load(&secp.path("")).await.err().unwrap();
+    let error = load(secp.path("")).await.err().unwrap();
     let InvalidInput(message) = error.downcast_ref::<InvalidInput>().unwrap();
     assert!(message.contains("uses curve secp256k1"), "{message}");
 
@@ -76,13 +78,13 @@ async fn other_curves_mismatched_pairs_and_bad_metadata_are_refused() {
         public_key(&TurnkeyP256ApiKey::generate()),
     )
     .unwrap();
-    assert!(load(&mismatched.path("")).await.is_err());
+    assert!(load(mismatched.path("")).await.is_err());
 
     let malformed = Fixture::new("", Some("not json"));
-    let error = load(&malformed.path("")).await.err().unwrap();
+    let error = load(malformed.path("")).await.err().unwrap();
     assert!(error.downcast_ref::<Malformed>().is_some(), "{error:#}");
 
-    let missing = load(&format!("{}/absent", secp.dir.path().display()))
+    let missing = load(format!("{}/absent", secp.dir.path().display()).parse().unwrap())
         .await
         .err()
         .unwrap();
@@ -90,4 +92,19 @@ async fn other_curves_mismatched_pairs_and_bad_metadata_are_refused() {
         missing.downcast_ref::<MissingCredentialFile>().is_some(),
         "{missing:#}"
     );
+}
+
+#[test]
+fn a_key_name_is_one_path_component() {
+    let KeyRef::Name(name) = "ci".parse().unwrap() else {
+        panic!("a bare name must parse as a key name");
+    };
+    assert_eq!(name.to_string(), "ci");
+    let KeyRef::Path(path) = "../keys/ci.private".parse().unwrap() else {
+        panic!("a value with a slash must parse as a path");
+    };
+    assert_eq!(path, PathBuf::from("../keys/ci"));
+    for text in ["", ".", "..", r"..\ci", "c\0i"] {
+        text.parse::<KeyRef>().unwrap_err();
+    }
 }

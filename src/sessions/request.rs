@@ -15,11 +15,12 @@ use crate::{
     errors::{InvalidInput, is_unauthorized},
     keygen::{GeneratedApiKey, generate},
     operations::OperationOutput,
+    profile_name::ProfileName,
 };
 
 const COMMAND: &str = "session.request";
 
-pub(super) async fn run(name: String, replace: bool) -> Result<OperationOutput> {
+pub(super) async fn run(name: ProfileName, replace: bool) -> Result<OperationOutput> {
     let profile = saved_profile(&name).await?;
     let user_id = current_user_id(&profile).await?;
     let state = state_dir()?;
