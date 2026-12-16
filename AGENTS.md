@@ -221,19 +221,24 @@ Default guidance for coding-agent runs in this repository.
   real-binary suite keeps covering it. Keep every file under 1000 lines. Run
   it with `cargo test --test e2e -- --ignored`; the suite runs in parallel and
   must stay correct that way.
-- Every e2e test starts with `Run::new()`, which creates a sub-organization
-  named with the run marker, rooted by the admin key from `.env.test`, and
-  deletes it, with everything inside, when the `Run` drops. Run every command
-  through the runner's bundles (`admin()` for the root, `as_user()` for users
-  the test created) so it targets that sub-organization; never address the
-  parent organization or another test's resources. Do not add per-resource
-  cleanup: the sub-organization deletion is the cleanup. A test that needs a
-  non-root actor creates the user with `run.create_user()` and a policy that
-  allows it, as the consensus test does.
+- Every e2e test starts with `Run::new()`, which runs `tk organization create`
+  to make a sub-organization named with the run marker, rooted by the admin
+  key from `.env.test`, and deletes it, with everything inside, when the `Run`
+  drops. That creation is the suite's coverage of the command. Run every
+  command through the runner's bundles (`admin()` for the root, `as_user()`
+  for users the test created) so it targets that sub-organization; never
+  address the parent organization or another test's resources. Do not add
+  per-resource cleanup: the sub-organization deletion is the cleanup. A test
+  that needs a non-root actor creates the user with `run.create_user()` and a
+  policy that allows it, as the consensus test does.
 - Submissions may legitimately return `pending` while the API is busy. Use
   `run.submit(cmd, "<command>")`, which asserts the command on the initial
   response and returns the completed record, instead of asserting completion
-  on the first response.
+  on the first response. Wallet and private-key imports use
+  `run.import(cmd, "<command>")`: a pending initialization is waited out and
+  the command is rerun, and a pending final import is waited out and returned.
+  `run.submit` would treat a completed init activity as the import. Secret
+  import stays on `run.submit`; it is one activity.
 - The runner retries transient outcomes with exponential backoff: transport
   errors and HTTP 429/5xx at every call, and server-side `FAILED` activities
   by re-submitting the command. A 429 waits longer than other transient

@@ -40,6 +40,7 @@ use crate::{
 const NEXT_STEP: &str = "After approval, run the same export command again.";
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
+#[cfg_attr(test, derive(PartialEq))]
 pub enum KeyFormat {
     #[default]
     Hexadecimal,
@@ -89,7 +90,7 @@ impl KeyFormat {
         }
     }
 
-    pub(crate) fn decode(self, text: &str) -> Result<Zeroizing<Vec<u8>>> {
+    pub(crate) fn decode(self, text: &str) -> Result<Zeroizing<[u8; 32]>> {
         let key = match self {
             // Decode errors quote a character of the key, so they are not kept as a source.
             Self::Hexadecimal => Zeroizing::new(
@@ -114,8 +115,7 @@ impl KeyFormat {
                 decoded
             }
         };
-        seed(&key)?;
-        Ok(key)
+        Ok(Zeroizing::new(*seed(&key)?))
     }
 }
 
@@ -481,7 +481,7 @@ impl PendingExport {
     }
 
     fn recipient(&self, path: &Path, quorum: &QuorumPublicKey) -> Result<ExportClient> {
-        let ikm = Zeroizing::new(hex::decode(&*self.key_material).map_err(|error| {
+        let decoded = Zeroizing::new(hex::decode(&*self.key_material).map_err(|error| {
             Malformed::new(
                 format!(
                     "pending export state {} has invalid key material; delete it to start over",
@@ -490,14 +490,15 @@ impl PendingExport {
                 error,
             )
         })?);
-        if ikm.len() != 32 {
-            return Err(InvalidInput(format!(
-                "pending export state {} key material must be 32 bytes",
-                path.display()
-            ))
-            .into());
-        }
-        let recipient = ExportClient::dangerous_from_bytes(&*ikm, quorum)?;
+        let ikm = Zeroizing::new(<[u8; 32]>::try_from(decoded.as_slice()).map_err(
+            |_wrong_length| {
+                InvalidInput(format!(
+                    "pending export state {} key material must be 32 bytes",
+                    path.display()
+                ))
+            },
+        )?);
+        let recipient = ExportClient::dangerous_from_bytes(ikm.as_slice(), quorum)?;
         if recipient.target_public_key()? != self.target_public_key {
             return Err(InvalidInput(format!(
                 "pending export state {} key material does not match its target key",
@@ -560,7 +561,7 @@ pub(crate) async fn export_value(
 
     let mut ikm = Zeroizing::new([0u8; 32]);
     OsRng.fill_bytes(&mut *ikm);
-    let recipient = ExportClient::dangerous_from_bytes(*ikm, quorum)?;
+    let recipient = ExportClient::dangerous_from_bytes(ikm.as_slice(), quorum)?;
     let target_public_key = recipient.target_public_key()?;
     let submitted = target
         .submit(auth, command, target_public_key.clone())

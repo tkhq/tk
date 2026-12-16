@@ -28,7 +28,6 @@ mod api_keys;
 mod gpg;
 mod gpg_agent;
 mod identity;
-mod organizations;
 mod policies;
 mod private_keys;
 mod request;

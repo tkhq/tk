@@ -528,7 +528,7 @@ fn submission_result(command: &'static str, data: Value) -> Result<OperationOutp
         )
         .into());
     }
-    terminal(OperationOutput::result(command, data), true)
+    Ok(terminal(OperationOutput::result(command, data), true)?.without_voter_users())
 }
 
 fn terminal(output: OperationOutput, submitted: bool) -> Result<OperationOutput> {
@@ -559,7 +559,7 @@ fn terminal(output: OperationOutput, submitted: bool) -> Result<OperationOutput>
 }
 
 pub(crate) fn observed(command: &'static str, data: Value) -> Result<OperationOutput> {
-    terminal(OperationOutput::result(command, data), false)
+    Ok(terminal(OperationOutput::result(command, data), false)?.without_voter_users())
 }
 
 fn with_target(error: Error, target: Value) -> Error {
@@ -840,7 +840,7 @@ pub async fn submit_activity<T: Serialize>(
         &format!("/public/v1/submit/{endpoint}"),
     )?;
     let value = post::<Value>(auth, endpoint, body, true).await?;
-    Ok(submission_result(command, value)?.without_voter_users())
+    submission_result(command, value)
 }
 
 pub(crate) async fn query<T: Serialize, R: DeserializeOwned>(

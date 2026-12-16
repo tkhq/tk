@@ -17,7 +17,7 @@ use crate::{
     auth::{ResolvedAuth, build_turnkey_client},
     errors::MissingResource,
     export::{ExportTarget, KeyFormat, SecretOutput, export, new_out_file},
-    import::{ImportTarget, import, parse_enum},
+    import::{ImportTarget, import, parse_address_format, parse_curve, parse_import_name},
     operations::{OperationOutput, query, submit_activity},
     resources::BodyArgs,
     secrets::input::{quorum_for, read_value},
@@ -50,13 +50,13 @@ pub enum PrivateKeyCommand {
     /// Encrypt and import a new named private key.
     Import {
         /// Name of the new private key.
-        #[arg(long)]
+        #[arg(long, value_parser = parse_import_name)]
         name: String,
         /// Curve of the key, such as `CURVE_SECP256K1`.
-        #[arg(long, value_parser = parse_enum::<Curve>)]
+        #[arg(long, value_parser = parse_curve)]
         curve: Curve,
         /// Address format to derive, such as `ADDRESS_FORMAT_ETHEREUM`.
-        #[arg(long = "address-format", value_name = "ADDRESS_FORMAT", value_parser = parse_enum::<AddressFormat>)]
+        #[arg(long = "address-format", value_name = "ADDRESS_FORMAT", value_parser = parse_address_format)]
         address_formats: Vec<AddressFormat>,
         /// Encoding of the key being imported.
         #[arg(long, value_enum, default_value_t)]
@@ -169,4 +169,90 @@ async fn fetch_private_key(auth: &ResolvedAuth, id: Uuid) -> Result<PrivateKey> 
     )
     .await?;
     private_key.ok_or_else(|| MissingResource::new("private key", id.to_string()).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::{Parser, error::ErrorKind};
+
+    use super::{AddressFormat, Curve, KeyFormat, PrivateKeyCommand};
+
+    #[derive(Debug, Parser)]
+    struct PrivateKeyParser {
+        #[command(subcommand)]
+        command: PrivateKeyCommand,
+    }
+
+    #[test]
+    fn import_rejects_unspecified_values_and_blank_names_during_parsing() {
+        let PrivateKeyCommand::Import {
+            name,
+            curve,
+            address_formats,
+            key_format,
+            from_file,
+        } = PrivateKeyParser::try_parse_from([
+            "private-key",
+            "import",
+            "--name",
+            "hot",
+            "--curve",
+            "CURVE_SECP256K1",
+            "--address-format",
+            "ADDRESS_FORMAT_ETHEREUM",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("expected import");
+        };
+        assert_eq!(name, "hot");
+        assert_eq!(curve, Curve::Secp256k1);
+        assert_eq!(address_formats, [AddressFormat::Ethereum]);
+        assert_eq!(key_format, KeyFormat::Hexadecimal);
+        assert!(from_file.is_none());
+
+        let rejected: &[(&[&str], &str)] = &[
+            (
+                &[
+                    "private-key",
+                    "import",
+                    "--name",
+                    " ",
+                    "--curve",
+                    "CURVE_SECP256K1",
+                ],
+                "name must not be blank",
+            ),
+            (
+                &[
+                    "private-key",
+                    "import",
+                    "--name",
+                    "hot",
+                    "--curve",
+                    "CURVE_UNSPECIFIED",
+                ],
+                "unknown curve",
+            ),
+            (
+                &[
+                    "private-key",
+                    "import",
+                    "--name",
+                    "hot",
+                    "--curve",
+                    "CURVE_SECP256K1",
+                    "--address-format",
+                    "ADDRESS_FORMAT_UNSPECIFIED",
+                ],
+                "unknown address format",
+            ),
+        ];
+        for (args, message) in rejected {
+            let error = PrivateKeyParser::try_parse_from(args.iter().copied()).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ValueValidation, "{error}");
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
 }

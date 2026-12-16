@@ -15,11 +15,19 @@ tk user list
 # Keep only the users carrying a tag, named by tag name or tag id.
 tk user list --tag agents
 tk user get --id USER_ID
-tk user create --input-json '{"users": [{
-  "userName": "agent",
-  "apiKeys": [{"apiKeyName": "agent-key", "publicKey": "02…", "curveType": "API_KEY_CURVE_P256"}],
-  "authenticators": [], "oauthProviders": [], "userTags": []
-}]}'
+tk user create --input-json '{
+  "users": [{
+    "userName": "agent",
+    "apiKeys": [{
+      "apiKeyName": "agent-key",
+      "publicKey": "02…",
+      "curveType": "API_KEY_CURVE_P256"
+    }],
+    "authenticators": [],
+    "oauthProviders": [],
+    "userTags": []
+  }]
+}'
 tk user update --input-file ./user-update.json
 tk user delete --id USER_ID
 
@@ -87,7 +95,11 @@ tk api-key list --all-users --expired
 tk api-key list --user-id USER_ID --long-lived
 tk api-key register --input-json '{
   "userId": "USER_ID",
-  "apiKeys": [{"apiKeyName": "ci", "publicKey": "02…", "curveType": "API_KEY_CURVE_P256"}]
+  "apiKeys": [{
+    "apiKeyName": "ci",
+    "publicKey": "02…",
+    "curveType": "API_KEY_CURVE_P256"
+  }]
 }'
 tk api-key delete --user-id USER_ID --id API_KEY_ID
 ```
@@ -128,34 +140,47 @@ tk private-key create --input-json '{"privateKeys": [{
 ## Sub-organizations
 
 ```bash
-# Run as the parent organization; the root users' keys sign in to the new one.
+# Create a sub-organization with one root user.
 tk organization create --input-json '{
   "subOrganizationName": "team",
-  "rootUsers": [{"userName": "root", "apiKeys": [{"apiKeyName": "root", "publicKey": "02…", "curveType": "API_KEY_CURVE_P256"}], "authenticators": [], "oauthProviders": []}],
+  "rootUsers": [{
+    "userName": "root",
+    "apiKeys": [{
+      "apiKeyName": "root",
+      "publicKey": "02…",
+      "curveType": "API_KEY_CURVE_P256"
+    }],
+    "authenticators": [],
+    "oauthProviders": []
+  }],
   "rootQuorumThreshold": 1
 }'
 ```
 
-The record's `subOrganizationId` is the new organization; pass it to `tk
-profile create --organization-id` with one of its root users' keys.
+Use `subOrganizationId` and the root user's API key to
+[authenticate](./authentication.md) with the new organization.
 
 ## Export and import
 
 ```bash
-# Print a wallet's mnemonic, or write it to a new 0600 file with --out.
+# Export a wallet's mnemonic.
 tk wallet export --id WALLET_ID --out ./mnemonic.txt
-# Print an account's or a private key's raw key, as hex or as a Solana keypair.
-tk wallet account export --address 0x… --key-format hexadecimal
-tk private-key export --id PRIVATE_KEY_ID
-# Import from a file, stdin, or a no-echo prompt; never from an argument.
+# Export a wallet account's private key to stdout.
+tk wallet account export --address 0x…
+# Export a private key as hex.
+tk private-key export --id PRIVATE_KEY_ID --out ./key.hex
+# Import a wallet without accounts.
 tk wallet import --name restored --from-file ./mnemonic.txt
+# Import a private key and derive its Ethereum address.
 tk private-key import --name hot --curve CURVE_SECP256K1 \
   --address-format ADDRESS_FORMAT_ETHEREUM --from-file ./key.hex
 ```
 
-A command that needs approval exits zero with status `pending` and an
-activity ID, and running the same command again after approval finishes it;
-see [activities](./activities.md).
+`--out` creates a new file with mode `0600` and refuses to overwrite existing
+files. Without `--from-file`, imports read from stdin or a hidden prompt. If
+an export or import returns `pending` with a `data.nextStep` instructing you
+to rerun the command, rerun it after approval. Otherwise, use `activity wait`
+with the returned activity ID; see [activities](./activities.md).
 
 ## Skills
 
@@ -168,5 +193,6 @@ see [activities](./activities.md).
 - [revoking-agent-keys](../skills/revoking-agent-keys/SKILL.md): deleting an agent's key early through a scoped revoker user.
 - [provisioning-session-agent](../skills/provisioning-session-agent/SKILL.md): the agent, provisioner, and containment policies for expiring keys.
 - [using-ssh](../skills/using-ssh/SKILL.md): the allow-always policy scoped to the Ed25519 key an agent serves over SSH.
+- [monitoring-activities](../skills/monitoring-activities/SKILL.md): finishing a pending wallet or private-key export or import after approval.
 - [signing-git-commits](../skills/signing-git-commits/SKILL.md): the empty wallet and the allow-always policies scoped to a signing wallet or private key.
 - [deploying-signing-broker](../skills/deploying-signing-broker/SKILL.md): the broker user's scoped signing ALLOW and the broker tag's credential DENY.

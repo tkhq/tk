@@ -7,8 +7,8 @@ use std::{
 };
 
 use anyhow::{Context, Error, Result};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Value, from_slice, from_value, to_vec};
+use serde::{Deserialize, Serialize};
+use serde_json::{from_slice, to_vec};
 use sha2::{Digest, Sha256};
 use tokio::{fs, try_join};
 use tracing::warn;
@@ -45,7 +45,7 @@ pub enum ImportTarget {
         name: String,
         curve: Curve,
         address_formats: Vec<AddressFormat>,
-        key: Zeroizing<Vec<u8>>,
+        key: Zeroizing<[u8; 32]>,
     },
 }
 
@@ -154,8 +154,26 @@ impl PendingImport {
     }
 }
 
-pub(crate) fn parse_enum<T: DeserializeOwned>(raw: &str) -> serde_json::Result<T> {
-    from_value(Value::String(raw.to_owned()))
+pub(crate) fn parse_import_name(raw: &str) -> Result<String, String> {
+    if raw.trim().is_empty() {
+        Err("name must not be blank".into())
+    } else {
+        Ok(raw.to_owned())
+    }
+}
+
+pub(crate) fn parse_curve(value: &str) -> Result<Curve, String> {
+    Curve::from_str_name(value)
+        .filter(|curve| *curve != Curve::Unspecified)
+        .ok_or_else(|| format!("unknown curve {value:?}; expected a CURVE_ name"))
+}
+
+pub(crate) fn parse_address_format(value: &str) -> Result<AddressFormat, String> {
+    AddressFormat::from_str_name(value)
+        .filter(|format| *format != AddressFormat::Unspecified)
+        .ok_or_else(|| {
+            format!("unknown address format {value:?}; expected an ADDRESS_FORMAT_ name")
+        })
 }
 
 pub(crate) async fn import(auth: ResolvedAuth, target: ImportTarget) -> Result<OperationOutput> {

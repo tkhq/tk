@@ -17,7 +17,7 @@ use crate::{
     auth::{ResolvedAuth, build_turnkey_client},
     errors::{Malformed, MissingResource},
     export::{ExportTarget, KeyFormat, SecretOutput, export, new_out_file},
-    import::{ImportTarget, import},
+    import::{ImportTarget, import, parse_import_name},
     operations::{OperationOutput, submit_activity},
     resources::BodyArgs,
     secrets::input::{quorum_for, read_value},
@@ -51,7 +51,7 @@ pub enum WalletCommand {
     /// The new wallet has no accounts until `wallet account create` adds them.
     Import {
         /// Name of the new wallet.
-        #[arg(long)]
+        #[arg(long, value_parser = parse_import_name)]
         name: String,
         /// File holding the mnemonic; without it, the mnemonic is read from stdin or a no-echo prompt.
         #[arg(long)]
@@ -395,6 +395,28 @@ mod tests {
             .downcast_ref::<Malformed>()
             .expect("a malformed wallet id is a Malformed error");
         assert_eq!(malformed.to_string(), "walletId must be a UUID");
+    }
+
+    #[test]
+    fn import_name_is_checked_during_parsing() {
+        let WalletCommand::Import { name, from_file } =
+            WalletParser::try_parse_from(["wallet", "import", "--name", "restored"])
+                .unwrap()
+                .command
+        else {
+            panic!("expected import");
+        };
+        assert_eq!(name, "restored");
+        assert!(from_file.is_none());
+        for name in ["", " ", "\t"] {
+            let error =
+                WalletParser::try_parse_from(["wallet", "import", "--name", name]).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ValueValidation, "{error}");
+            assert!(
+                error.to_string().contains("name must not be blank"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

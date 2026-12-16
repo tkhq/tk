@@ -131,7 +131,7 @@ fn private_key_export_import_round_trip_in_both_formats() {
     );
 
     let dest = Run::new();
-    let imported = dest.submit(
+    let imported = dest.import(
         dest.admin()
             .args([
                 "private-key",

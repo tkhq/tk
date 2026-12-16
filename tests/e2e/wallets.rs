@@ -232,7 +232,7 @@ fn wallet_and_account_export_import_round_trip() {
     assert!(matches!(mnemonic.split(' ').count(), 12 | 24), "{exported}");
 
     let dest = Run::new();
-    let imported = dest.submit(
+    let imported = dest.import(
         dest.admin()
             .args(["wallet", "import", "--name", &dest.name("imported")])
             .write_stdin(format!("{mnemonic}\n")),
@@ -265,7 +265,7 @@ fn wallet_and_account_export_import_round_trip() {
     assert_eq!(key["data"]["address"], address);
     let hex_key = key["data"]["value"].as_str().unwrap().to_string();
     assert_eq!(hex_key.len(), 64, "{key}");
-    let as_key = dest.submit(
+    let as_key = dest.import(
         dest.admin()
             .args([
                 "private-key",
