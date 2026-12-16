@@ -17,7 +17,7 @@ use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
     redirect::Policy,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::json;
 use tokio::{
     fs::{self, DirBuilder, OpenOptions},
@@ -176,6 +176,13 @@ pub enum KeyCurve {
 #[derive(Deserialize)]
 struct RegistryVersion {
     version: u32,
+}
+
+#[derive(Deserialize)]
+struct RegistryNames {
+    active_profile: Option<String>,
+    #[serde(default)]
+    profiles: BTreeMap<String, IgnoredAny>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -490,7 +497,27 @@ async fn load(path: &Path) -> Result<Registry> {
             path.display()
         );
     }
-    let registry: Registry = toml::from_str(&text).map_err(malformed)?;
+    let registry: Registry = match toml::from_str(&text) {
+        Ok(registry) => registry,
+        Err(error) => {
+            if let Ok(RegistryNames {
+                active_profile,
+                profiles,
+            }) = toml::from_str(&text)
+                && let Some(InvalidInput(problem)) = active_profile
+                    .into_iter()
+                    .chain(profiles.into_keys())
+                    .find_map(|name| ProfileName::try_from(name).err())
+            {
+                return Err(InvalidInput(format!(
+                    "{problem}; rename or remove it in {}",
+                    path.display()
+                ))
+                .into());
+            }
+            return Err(malformed(error).into());
+        }
+    };
     if let Some((name, profile)) = registry
         .profiles
         .iter()
