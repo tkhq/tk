@@ -9,9 +9,38 @@ use crate::errors::{ErrorCode, classify};
 
 const ORG: &str = "00000000-0000-4000-8000-000000000001";
 
-fn fixture(server: &MockServer) -> (TempDir, ResolvedAuth, Uuid) {
+struct Fixture {
+    dir: TempDir,
+    auth: ResolvedAuth,
+    binding: Binding,
+    target: ExportTarget,
+    path: PathBuf,
+    id: Uuid,
+}
+
+fn fixture(server: &MockServer, target: fn(Uuid) -> ExportTarget) -> Fixture {
+    let dir = TempDir::new().unwrap();
     let auth = ResolvedAuth::for_tests(ORG, &server.uri(), TurnkeyP256ApiKey::generate());
-    (TempDir::new().unwrap(), auth, Uuid::new_v4())
+    let binding = Binding::of(&auth);
+    let pending_dir = binding.pending_dir(dir.path());
+    let id = Uuid::new_v4();
+    let target = target(id);
+    let path = json_file(&pending_dir, &PendingStem(&target));
+    Fixture {
+        dir,
+        auth,
+        binding,
+        target,
+        path,
+        id,
+    }
+}
+
+fn secret(id: Uuid) -> ExportTarget {
+    ExportTarget::Secret {
+        id,
+        context: UniqueKeyValues::empty(),
+    }
 }
 
 #[tokio::test]
@@ -21,19 +50,18 @@ async fn a_submission_that_fails_leaves_no_recipient_key_on_disk() {
         .respond_with(ResponseTemplate::new(500).set_body_json(json!({"message": "unavailable"})))
         .mount(&server)
         .await;
-    let (dir, auth, secret_id) = fixture(&server);
-    let binding = Binding::of(&auth);
-    let pending_dir = binding.pending_dir(dir.path());
-    let target = ExportTarget::Secret {
-        id: secret_id,
-        context: Vec::new(),
-    };
-    let path = target.pending_path(&pending_dir);
+    let Fixture {
+        dir,
+        auth,
+        binding: _,
+        target,
+        path,
+        id: _,
+    } = fixture(&server, secret);
 
     let error = export_value(
-        &pending_dir,
+        dir.path(),
         &QuorumPublicKey::production_signer(),
-        binding,
         &auth,
         target,
     )
@@ -48,14 +76,14 @@ async fn a_submission_that_fails_leaves_no_recipient_key_on_disk() {
 #[tokio::test]
 async fn state_written_against_another_endpoint_is_refused() {
     let server = MockServer::start().await;
-    let (dir, auth, secret_id) = fixture(&server);
-    let binding = Binding::of(&auth);
-    let pending_dir = binding.pending_dir(dir.path());
-    let target = ExportTarget::Secret {
+    let Fixture {
+        dir,
+        auth,
+        binding,
+        target,
+        path,
         id: secret_id,
-        context: Vec::new(),
-    };
-    let path = target.pending_path(&pending_dir);
+    } = fixture(&server, secret);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
         &path,
@@ -74,9 +102,8 @@ async fn state_written_against_another_endpoint_is_refused() {
     .unwrap();
 
     let error = export_value(
-        &pending_dir,
+        dir.path(),
         &QuorumPublicKey::production_signer(),
-        binding,
         &auth,
         target,
     )
@@ -96,54 +123,60 @@ async fn state_written_against_another_endpoint_is_refused() {
             server.uri()
         )
     );
+    assert!(path.exists());
 }
 
 #[tokio::test]
-async fn state_recording_another_target_is_refused() {
+async fn unusable_state_is_replaced_by_a_new_export() {
     let server = MockServer::start().await;
-    let (dir, auth, wallet_id) = fixture(&server);
-    let binding = Binding::of(&auth);
-    let pending_dir = binding.pending_dir(dir.path());
-    let target = ExportTarget::Wallet(wallet_id);
-    let path = target.pending_path(&pending_dir);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(
-        &path,
+    Mock::given(route("/public/v1/submit/export_wallet"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({"message": "unavailable"})))
+        .mount(&server)
+        .await;
+    fn state(binding: &Binding, version: u32, wallet: Uuid) -> Vec<u8> {
         to_vec(&json!({
-            "version": 2,
+            "version": version,
             "organizationId": binding.organization_id,
             "apiBaseUrl": binding.api_base_url,
             "apiPublicKey": binding.api_public_key,
-            "export": ExportTarget::Wallet(Uuid::new_v4()).to_string(),
+            "export": {"wallet": wallet},
             "activityId": "a1",
             "targetPublicKey": "04aabb",
             "keyMaterial": "11".repeat(32),
         }))
-        .unwrap(),
-    )
-    .unwrap();
+        .unwrap()
+    }
+    let cases: [fn(&Binding, Uuid) -> Vec<u8>; 4] = [
+        |_, _| b"{".to_vec(),
+        |binding, wallet| state(binding, 3, wallet),
+        |binding, _| state(binding, 2, Uuid::new_v4()),
+        |binding, wallet| state(binding, 2, wallet),
+    ];
+    for contents in cases {
+        let Fixture {
+            dir,
+            auth,
+            binding,
+            target,
+            path,
+            id: wallet_id,
+        } = fixture(&server, ExportTarget::Wallet);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, contents(&binding, wallet_id)).unwrap();
 
-    let error = export_value(
-        &pending_dir,
-        &QuorumPublicKey::production_signer(),
-        binding,
-        &auth,
-        target,
-    )
-    .await
-    .err()
-    .expect("export should have failed");
-
-    let InvalidInput(message) = error
-        .downcast_ref::<InvalidInput>()
-        .expect("refused state is an InvalidInput error");
-    assert_eq!(
-        *message,
-        format!(
-            "pending export state {} does not record an export of wallet {wallet_id}; delete it to start over",
-            path.display()
+        let error = export_value(
+            dir.path(),
+            &QuorumPublicKey::production_signer(),
+            &auth,
+            target,
         )
-    );
+        .await
+        .err()
+        .expect("the new export reaches the failing server");
+
+        assert_eq!(classify(&error).code, ErrorCode::ApiError);
+        assert!(!path.exists());
+    }
 }
 
 #[test]

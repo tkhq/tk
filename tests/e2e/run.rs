@@ -1,5 +1,6 @@
 //! Per-test runner; each [`Run`] owns an isolated Turnkey sub-organization.
 mod readiness;
+mod rerun;
 mod skip;
 
 use std::{
@@ -52,13 +53,6 @@ fn activity_failed(record: &Value) -> bool {
     record["reason"] == "command_error"
         && record["code"] == "api_error"
         && record["details"]["activity"]["status"] == "ACTIVITY_STATUS_FAILED"
-}
-fn pending_init(record: &Value) -> bool {
-    match record["data"]["activity"]["type"].as_str() {
-        Some("ACTIVITY_TYPE_INIT_IMPORT_WALLET" | "ACTIVITY_TYPE_INIT_IMPORT_PRIVATE_KEY") => true,
-        Some("ACTIVITY_TYPE_IMPORT_WALLET" | "ACTIVITY_TYPE_IMPORT_PRIVATE_KEY") => false,
-        other => panic!("unexpected pending import activity {other:?}: {record}"),
-    }
 }
 fn transient(record: &Value) -> bool {
     record["reason"] == "command_error"
@@ -182,7 +176,6 @@ impl Run {
             "rootQuorumThreshold": 1,
         })
         .to_string();
-        // The activity is on the parent; this sub-organization does not exist yet.
         let created = run.submit_as(
             run.parent()
                 .args(["organization", "create", "--input-json", &parameters]),
@@ -271,7 +264,7 @@ impl Run {
         )
     }
 
-    /// Admin key scoped to the parent organization. Tests stay inside [`Self::org`].
+    /// Admin key scoped to the parent organization.
     fn parent(&self) -> Command {
         self.root_of(&self.config.organization_id.to_string())
     }
@@ -493,62 +486,6 @@ impl Run {
             }
             other => panic!("unexpected submission status {other:?}: {record}"),
         }
-    }
-
-    /// Runs an export `command` until it delivers the value, handling approval
-    /// and transient activity failures.
-    pub(crate) fn export(&self, cmd: &mut Command, command: &str) -> Value {
-        for attempt in 1..=ATTEMPTS {
-            let (exit, record, stdout) = self.attempt(cmd);
-            if exit != Some(0) {
-                if activity_failed(&record) && attempt < ATTEMPTS {
-                    eprintln!(
-                        "{command} failed server-side, attempt {attempt}/{ATTEMPTS}: {record}"
-                    );
-                    backoff(attempt);
-                    continue;
-                }
-                panic!("{command} failed\nstdout: {stdout}");
-            }
-            assert_eq!(record["command"], command, "{record}");
-            match record["status"].as_str() {
-                Some("completed") => return record,
-                Some("pending") => {
-                    self.wait(&id_of(&record));
-                }
-                other => panic!("unexpected {command} status {other:?}: {record}"),
-            }
-        }
-        panic!("{command} did not deliver within {ATTEMPTS} attempts")
-    }
-
-    /// Runs an import `command` until it delivers the imported record.
-    /// Pending initialization is waited on and the command is rerun. A pending
-    /// final import is waited on and that completed record is returned.
-    pub(crate) fn import(&self, cmd: &mut Command, command: &str) -> Value {
-        for attempt in 1..=ATTEMPTS {
-            let (exit, record, stdout) = self.attempt(cmd);
-            if exit != Some(0) {
-                if activity_failed(&record) && attempt < ATTEMPTS {
-                    eprintln!(
-                        "{command} failed server-side, attempt {attempt}/{ATTEMPTS}: {record}"
-                    );
-                    backoff(attempt);
-                    continue;
-                }
-                panic!("{command} failed\nstdout: {stdout}");
-            }
-            assert_eq!(record["command"], command, "{record}");
-            match record["status"].as_str() {
-                Some("completed") => return record,
-                Some("pending") if pending_init(&record) => {
-                    self.wait(&id_of(&record));
-                }
-                Some("pending") => return self.wait(&id_of(&record)),
-                other => panic!("unexpected {command} status {other:?}: {record}"),
-            }
-        }
-        panic!("{command} did not deliver within {ATTEMPTS} attempts")
     }
 
     /// Submits a raw activity request as `bundle` and returns its completed
@@ -1000,7 +937,6 @@ impl Run {
         }
     }
 
-    /// Deletes a sub-organization rooted by the admin key, re-submitting server-side failures.
     fn delete_sub_organization(&self, sub_org: &str) {
         self.submit_activity_as(
             &|| self.root_of(sub_org),

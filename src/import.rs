@@ -1,17 +1,13 @@
-//! Imports wallets and private keys; only ciphertext leaves this process.
-
 use std::{
     fmt::{self, Display, Formatter},
-    io::ErrorKind,
     path::Path,
 };
 
 use anyhow::{Context, Error, Result};
-use serde::{Deserialize, Serialize};
-use serde_json::{from_slice, to_vec};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+use serde_json::to_vec;
 use sha2::{Digest, Sha256};
-use tokio::{fs, try_join};
-use tracing::warn;
+use tokio::try_join;
 use turnkey_client::generated::{
     GetWhoamiRequest, GetWhoamiResponse,
     immutable::{
@@ -27,10 +23,11 @@ use zeroize::Zeroizing;
 
 use crate::{
     auth::{ResolvedAuth, SecureCreateError, secure_create, secure_create_dir_all, state_dir},
-    errors::{ActivityError, ActivityErrorKind, InvalidInput, Malformed},
-    export::{Binding, remove},
+    errors::{ActivityError, ActivityErrorKind, InvalidInput},
+    export::{Binding, discard, read_usable, remove_unusable},
     operations::{OperationOutput, observed, query, query_activity, submit_activity},
     path_segment::{PathSegment, json_file},
+    resources::Name,
     secrets::input::quorum_for,
 };
 
@@ -38,11 +35,11 @@ const NEXT_STEP: &str = "After approval, run the same import command again.";
 
 pub enum ImportTarget {
     Wallet {
-        name: String,
+        name: Name,
         mnemonic: Zeroizing<String>,
     },
     PrivateKey {
-        name: String,
+        name: Name,
         curve: Curve,
         address_formats: Vec<AddressFormat>,
         key: Zeroizing<[u8; 32]>,
@@ -59,10 +56,13 @@ impl Display for ImportTarget {
 }
 
 impl ImportTarget {
-    fn command(&self) -> &'static str {
-        match self {
-            Self::Wallet { .. } => "wallet.import",
-            Self::PrivateKey { .. } => "private-key.import",
+    fn is_recorded_by(&self, recorded: &RecordedImport) -> bool {
+        match (self, recorded) {
+            (Self::Wallet { name, mnemonic: _ }, RecordedImport::Wallet(recorded))
+            | (Self::PrivateKey { name, .. }, RecordedImport::PrivateKey(recorded)) => {
+                name == recorded
+            }
+            _ => false,
         }
     }
 }
@@ -78,7 +78,7 @@ impl Display for PendingStem<'_> {
         write!(
             f,
             "import-{kind}-{}",
-            hex::encode(Sha256::digest(name.as_bytes()))
+            hex::encode(Sha256::digest(name.as_str()))
         )
     }
 }
@@ -86,38 +86,43 @@ impl Display for PendingStem<'_> {
 impl PathSegment for PendingStem<'_> {}
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum RecordedImport {
+    Wallet(Name),
+    PrivateKey(Name),
+}
+
+struct Version1;
+
+impl Serialize for Version1 {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(1)
+    }
+}
+
+impl<'de> Deserialize<'de> for Version1 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match u32::deserialize(deserializer)? {
+            1 => Ok(Self),
+            version => Err(D::Error::custom(format!("unsupported version {version}"))),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PendingImport {
-    version: u32,
+    version: Version1,
     binding: Binding,
-    import: String,
+    import: RecordedImport,
     activity_id: String,
 }
 
 impl PendingImport {
     async fn load(path: &Path, binding: &Binding, target: &ImportTarget) -> Result<Option<Self>> {
-        let bytes = match fs::read(path).await {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+        let Some(state) = read_usable::<Self>(path).await? else {
+            return Ok(None);
         };
-        let state: Self = from_slice(&bytes).map_err(|error| {
-            Malformed::new(
-                format!(
-                    "pending import state {} is malformed; delete it to start over",
-                    path.display()
-                ),
-                error,
-            )
-        })?;
-        if state.version != 1 {
-            return Err(InvalidInput(format!(
-                "pending import state {} has unsupported version {}",
-                path.display(),
-                state.version
-            ))
-            .into());
-        }
         if state.binding != *binding {
             return Err(InvalidInput(format!(
                 "pending import state {} belongs to a different organization, API base URL, or credential; resume it with the identity that started it",
@@ -125,40 +130,28 @@ impl PendingImport {
             ))
             .into());
         }
-        if state.import != target.to_string() {
-            return Err(InvalidInput(format!(
-                "pending import state {} does not record an import of {target}; delete it to start over",
-                path.display()
-            ))
-            .into());
+        if !target.is_recorded_by(&state.import) {
+            remove_unusable(path, format!("it does not record an import of {target}")).await?;
+            return Ok(None);
         }
         Ok(Some(state))
     }
 
-    async fn create(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            secure_create_dir_all(parent).await?;
+    async fn create(&self, path: &Path, target: &ImportTarget) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            secure_create_dir_all(dir).await?;
         }
         secure_create(path, &to_vec(self)?)
             .await
             .map_err(|error| match error {
                 SecureCreateError::Exists => InvalidInput(format!(
-                    "another import of {} is already pending; run the command again to continue it",
-                    self.import
+                    "another import of {target} is already pending; run the command again to continue it"
                 ))
                 .into(),
                 SecureCreateError::Io(error) => {
                     Error::new(error).context("write pending import state")
                 }
             })
-    }
-}
-
-pub(crate) fn parse_import_name(raw: &str) -> Result<String, String> {
-    if raw.trim().is_empty() {
-        Err("name must not be blank".into())
-    } else {
-        Ok(raw.to_owned())
     }
 }
 
@@ -178,7 +171,18 @@ pub(crate) fn parse_address_format(value: &str) -> Result<AddressFormat, String>
 
 pub(crate) async fn import(auth: ResolvedAuth, target: ImportTarget) -> Result<OperationOutput> {
     let quorum = quorum_for(auth.api_base_url.as_str())?;
-    let command = target.command();
+    let (command, init_type, init_result) = match &target {
+        ImportTarget::Wallet { .. } => (
+            "wallet.import",
+            "ACTIVITY_TYPE_INIT_IMPORT_WALLET",
+            "initImportWalletResult",
+        ),
+        ImportTarget::PrivateKey { .. } => (
+            "private-key.import",
+            "ACTIVITY_TYPE_INIT_IMPORT_PRIVATE_KEY",
+            "initImportPrivateKeyResult",
+        ),
+    };
     let org_id = auth.org_id.to_string();
     let binding = Binding::of(&auth);
     let path = json_file(&binding.pending_dir(&state_dir()?), &PendingStem(&target));
@@ -198,22 +202,11 @@ pub(crate) async fn import(auth: ResolvedAuth, target: ImportTarget) -> Result<O
         query("/public/v1/query/whoami", &whoami, &auth),
     )?;
 
-    let (init_type, init_result) = match &target {
-        ImportTarget::Wallet { .. } => {
-            ("ACTIVITY_TYPE_INIT_IMPORT_WALLET", "initImportWalletResult")
-        }
-        ImportTarget::PrivateKey { .. } => (
-            "ACTIVITY_TYPE_INIT_IMPORT_PRIVATE_KEY",
-            "initImportPrivateKeyResult",
-        ),
-    };
     let init = match &saved {
         Some(state) => match observed(command, query_activity(&auth, &state.activity_id).await?) {
             Ok(record) => record,
             Err(error) => {
-                if let Err(remove_error) = remove(&path).await {
-                    warn!(?remove_error, "pending import state was left behind");
-                }
+                discard(&path).await;
                 return Err(error);
             }
         },
@@ -247,57 +240,81 @@ pub(crate) async fn import(auth: ResolvedAuth, target: ImportTarget) -> Result<O
     let activity = &init.data()["activity"];
     if init.is_pending() {
         if saved.is_none() {
-            let activity_id = activity["id"].as_str().map(str::to_owned).ok_or_else(|| {
-                ActivityError::new(
-                    ActivityErrorKind::MalformedResponse,
-                    "pending init import has no activity id",
-                )
-            })?;
+            let activity_id = init
+                .pending_activity_id()
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    ActivityError::new(
+                        ActivityErrorKind::MalformedResponse,
+                        "pending init-import has no activity id",
+                    )
+                })?;
             let state = PendingImport {
-                version: 1,
+                version: Version1,
                 binding,
-                import: target.to_string(),
+                import: match &target {
+                    ImportTarget::Wallet { name, mnemonic: _ } => {
+                        RecordedImport::Wallet(name.clone())
+                    }
+                    ImportTarget::PrivateKey { name, .. } => {
+                        RecordedImport::PrivateKey(name.clone())
+                    }
+                },
                 activity_id,
             };
-            state.create(&path).await.with_context(|| {
+            state.create(&path, &target).await.with_context(|| {
                 format!(
                     "save init-import activity {}; reject it and run the import again",
                     state.activity_id
                 )
             })?;
         }
-        let mut data = init.into_data();
-        data["nextStep"] = NEXT_STEP.into();
-        return Ok(OperationOutput::result(command, data));
+        return Ok(init.map_data(|data| data["nextStep"] = NEXT_STEP.into()));
     }
-    let bundle = match (
-        activity["id"].as_str(),
-        activity["type"].as_str(),
-        activity["result"][init_result]["importBundle"].as_str(),
-    ) {
-        (_, Some(kind), Some(bundle)) if kind == init_type => bundle,
-        (Some(id), _, _) => {
-            return Err(ActivityError::new(
-                ActivityErrorKind::MalformedResponse,
-                format!("activity {id} is not a completed {init_type} activity"),
-            )
-            .into());
-        }
-        (None, _, _) => {
-            return Err(ActivityError::new(
-                ActivityErrorKind::MalformedResponse,
-                format!("{init_type} response has no activity id"),
-            )
-            .into());
+    let mut client = ImportClient::new(&quorum)?;
+    let encrypted = (|| -> Result<String> {
+        let bundle = match (
+            activity["id"].as_str(),
+            activity["type"].as_str(),
+            activity["result"][init_result]["importBundle"].as_str(),
+        ) {
+            (_, Some(kind), Some(bundle)) if kind == init_type => bundle,
+            (Some(id), _, _) => {
+                return Err(ActivityError::new(
+                    ActivityErrorKind::MalformedResponse,
+                    format!("activity {id} is not a completed {init_type} activity"),
+                )
+                .into());
+            }
+            (None, _, _) => {
+                return Err(ActivityError::new(
+                    ActivityErrorKind::MalformedResponse,
+                    format!("{init_type} response has no activity id"),
+                )
+                .into());
+            }
+        };
+        Ok(match &target {
+            ImportTarget::Wallet { name: _, mnemonic } => {
+                client.encrypt_wallet_with_bundle(mnemonic.as_str(), bundle, &org_id, &user_id)?
+            }
+            ImportTarget::PrivateKey { key, .. } => {
+                client.encrypt_private_key_with_bundle(key.as_slice(), bundle, &org_id, &user_id)?
+            }
+        })
+    })();
+    let encrypted_bundle = match encrypted {
+        Ok(encrypted_bundle) => encrypted_bundle,
+        Err(error) => {
+            if saved.is_some() {
+                discard(&path).await;
+            }
+            return Err(error);
         }
     };
-
-    let described = target.to_string();
-    let mut client = ImportClient::new(&quorum)?;
+    let described = saved.is_some().then(|| target.to_string());
     let imported = match target {
         ImportTarget::Wallet { name, mnemonic } => {
-            let encrypted_bundle =
-                client.encrypt_wallet_with_bundle(mnemonic.as_str(), bundle, &org_id, &user_id)?;
             drop(mnemonic);
             submit_activity(
                 &auth,
@@ -306,7 +323,7 @@ pub(crate) async fn import(auth: ResolvedAuth, target: ImportTarget) -> Result<O
                 "ACTIVITY_TYPE_IMPORT_WALLET",
                 &ImportWalletIntent {
                     user_id,
-                    wallet_name: name,
+                    wallet_name: name.into(),
                     encrypted_bundle,
                     accounts: Vec::new(),
                 },
@@ -319,12 +336,6 @@ pub(crate) async fn import(auth: ResolvedAuth, target: ImportTarget) -> Result<O
             address_formats,
             key,
         } => {
-            let encrypted_bundle = client.encrypt_private_key_with_bundle(
-                key.as_slice(),
-                bundle,
-                &org_id,
-                &user_id,
-            )?;
             drop(key);
             submit_activity(
                 &auth,
@@ -333,7 +344,7 @@ pub(crate) async fn import(auth: ResolvedAuth, target: ImportTarget) -> Result<O
                 "ACTIVITY_TYPE_IMPORT_PRIVATE_KEY",
                 &ImportPrivateKeyIntent {
                     user_id,
-                    private_key_name: name,
+                    private_key_name: name.into(),
                     encrypted_bundle,
                     curve,
                     address_formats,
@@ -345,17 +356,19 @@ pub(crate) async fn import(auth: ResolvedAuth, target: ImportTarget) -> Result<O
     // The saved init activity is spent only once the import is submitted, so a
     // failed submission can be retried; failing to remove it must not report
     // the import as failed.
-    if saved.is_some()
-        && let Err(remove_error) = remove(&path).await
+    if let Some(described) = described
+        && !discard(&path).await
     {
-        warn!(?remove_error, "pending import state was left behind");
-        let mut data = imported.into_data();
-        data["nextStep"] = format!(
-            "Delete {} before importing another {described}.",
-            path.display()
-        )
-        .into();
-        return Ok(OperationOutput::result(command, data));
+        return Ok(imported.map_data(|data| {
+            data["nextStep"] = format!(
+                "Delete {} before importing another {described}.",
+                path.display()
+            )
+            .into();
+        }));
     }
     Ok(imported)
 }
+
+#[cfg(test)]
+mod tests;

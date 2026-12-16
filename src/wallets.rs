@@ -14,12 +14,12 @@ use turnkey_client::generated::{
 use uuid::Uuid;
 
 use crate::{
-    auth::{ResolvedAuth, build_turnkey_client},
+    auth::{ResolvedAuth, build_turnkey_client, state_dir},
     errors::{Malformed, MissingResource},
-    export::{ExportTarget, KeyFormat, SecretOutput, export, new_out_file},
-    import::{ImportTarget, import, parse_import_name},
+    export::{ExportTarget, KeyFormat, NewFile, SecretOutput, export},
+    import::{ImportTarget, import},
     operations::{OperationOutput, submit_activity},
-    resources::BodyArgs,
+    resources::{BodyArgs, Name},
     secrets::input::{quorum_for, read_value},
 };
 
@@ -51,8 +51,8 @@ pub enum WalletCommand {
     /// The new wallet has no accounts until `wallet account create` adds them.
     Import {
         /// Name of the new wallet.
-        #[arg(long, value_parser = parse_import_name)]
-        name: String,
+        #[arg(long, value_parser = Name::parse)]
+        name: Name,
         /// File holding the mnemonic; without it, the mnemonic is read from stdin or a no-echo prompt.
         #[arg(long)]
         from_file: Option<PathBuf>,
@@ -107,7 +107,7 @@ pub enum PreparedWalletCommand {
     Mutation(WalletMutation),
     Export {
         target: ExportTarget,
-        out: Option<PathBuf>,
+        out: Option<NewFile>,
     },
     Import(ImportTarget),
 }
@@ -158,7 +158,7 @@ impl WalletCommand {
             }
             Self::Export { id, out } => PreparedWalletCommand::Export {
                 target: ExportTarget::Wallet(id),
-                out: new_out_file(out)?,
+                out: out.map(NewFile::parse).transpose()?,
             },
             Self::Import { name, from_file } => {
                 PreparedWalletCommand::Import(ImportTarget::Wallet {
@@ -175,7 +175,7 @@ impl WalletCommand {
                     },
             } => PreparedWalletCommand::Export {
                 target: ExportTarget::WalletAccount(key_format.account(address)?),
-                out: new_out_file(out)?,
+                out: out.map(NewFile::parse).transpose()?,
             },
             Self::Account {
                 command:
@@ -224,7 +224,8 @@ impl PreparedWalletCommand {
             Self::Mutation(mutation) => mutation.run(auth).await.map(Into::into),
             Self::Export { target, out } => {
                 let quorum = quorum_for(auth.api_base_url.as_str())?;
-                export(&auth, &quorum, target, out).await
+                let state = state_dir()?;
+                export(&state, &auth, &quorum, target, out).await
             }
             Self::Import(target) => import(auth, target).await.map(Into::into),
         }
@@ -340,6 +341,8 @@ impl WalletQuery {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+
     use clap::{Parser, error::ErrorKind};
 
     use super::*;
@@ -406,14 +409,15 @@ mod tests {
         else {
             panic!("expected import");
         };
-        assert_eq!(name, "restored");
-        assert!(from_file.is_none());
+        assert_eq!(String::from(name), "restored");
+        assert_eq!(from_file, None);
         for name in ["", " ", "\t"] {
             let error =
                 WalletParser::try_parse_from(["wallet", "import", "--name", name]).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::ValueValidation, "{error}");
-            assert!(
-                error.to_string().contains("name must not be blank"),
+            assert_eq!(
+                error.source().map(ToString::to_string).as_deref(),
+                Some("name must not be blank"),
                 "{error}"
             );
         }

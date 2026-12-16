@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     auth::ResolvedAuth,
-    export::{SecretOutput, new_out_file},
+    export::{NewFile, SecretOutput},
 };
 
 #[derive(Debug, Subcommand)]
@@ -117,7 +117,7 @@ pub enum PreparedSecret {
     },
     Export {
         secret: SecretRef,
-        out: Option<PathBuf>,
+        out: Option<NewFile>,
         context: UniqueKeyValues,
     },
     Env {
@@ -190,7 +190,7 @@ impl SecretCommand {
                 context,
             } => PreparedSecret::Export {
                 secret: secret.into(),
-                out: new_out_file(out)?,
+                out: out.map(NewFile::parse).transpose()?,
                 context: UniqueKeyValues::parse(context, "--context")?,
             },
         })

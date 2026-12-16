@@ -14,12 +14,12 @@ use turnkey_client::generated::{
 use uuid::Uuid;
 
 use crate::{
-    auth::{ResolvedAuth, build_turnkey_client},
+    auth::{ResolvedAuth, build_turnkey_client, state_dir},
     errors::MissingResource,
-    export::{ExportTarget, KeyFormat, SecretOutput, export, new_out_file},
-    import::{ImportTarget, import, parse_address_format, parse_curve, parse_import_name},
+    export::{ExportTarget, KeyFormat, NewFile, SecretOutput, export},
+    import::{ImportTarget, import, parse_address_format, parse_curve},
     operations::{OperationOutput, query, submit_activity},
-    resources::BodyArgs,
+    resources::{BodyArgs, Name},
     secrets::input::{quorum_for, read_value},
 };
 
@@ -50,8 +50,8 @@ pub enum PrivateKeyCommand {
     /// Encrypt and import a new named private key.
     Import {
         /// Name of the new private key.
-        #[arg(long, value_parser = parse_import_name)]
-        name: String,
+        #[arg(long, value_parser = Name::parse)]
+        name: Name,
         /// Curve of the key, such as `CURVE_SECP256K1`.
         #[arg(long, value_parser = parse_curve)]
         curve: Curve,
@@ -72,8 +72,9 @@ pub enum PreparedPrivateKeyCommand {
     Get(Uuid),
     Create(CreatePrivateKeysIntentV2),
     Export {
-        target: ExportTarget,
-        out: Option<PathBuf>,
+        id: Uuid,
+        format: KeyFormat,
+        out: Option<NewFile>,
     },
     Import(ImportTarget),
 }
@@ -89,11 +90,9 @@ impl PrivateKeyCommand {
                 key_format,
                 out,
             } => PreparedPrivateKeyCommand::Export {
-                target: ExportTarget::PrivateKey {
-                    id,
-                    format: key_format,
-                },
-                out: new_out_file(out)?,
+                id,
+                format: key_format,
+                out: out.map(NewFile::parse).transpose()?,
             },
             Self::Import {
                 name,
@@ -102,13 +101,14 @@ impl PrivateKeyCommand {
                 key_format,
                 from_file,
             } => {
-                let curve = key_format.curve(curve)?;
+                let decoder = key_format.for_curve(curve)?;
                 let text = read_value(from_file.as_deref(), non_interactive, "private key")?;
+                let key = decoder.decode(&text)?;
                 PreparedPrivateKeyCommand::Import(ImportTarget::PrivateKey {
                     name,
                     curve,
                     address_formats,
-                    key: key_format.decode(&text)?,
+                    key,
                 })
             }
         })
@@ -118,16 +118,21 @@ impl PrivateKeyCommand {
 impl PreparedPrivateKeyCommand {
     pub async fn run(self, auth: ResolvedAuth) -> Result<SecretOutput> {
         match self {
-            Self::Export { target, out } => {
+            Self::Export { id, format, out } => {
                 let quorum = quorum_for(auth.api_base_url.as_str())?;
-                if let ExportTarget::PrivateKey {
-                    id,
-                    format: format @ KeyFormat::Solana,
-                } = &target
-                {
-                    format.curve(fetch_private_key(&auth, *id).await?.curve)?;
-                }
-                export(&auth, &quorum, target, out).await
+                let state = state_dir()?;
+                let format = match format.without_curve() {
+                    Some(format) => format,
+                    None => format.for_curve(fetch_private_key(&auth, id).await?.curve)?,
+                };
+                export(
+                    &state,
+                    &auth,
+                    &quorum,
+                    ExportTarget::PrivateKey { id, format },
+                    out,
+                )
+                .await
             }
             Self::Import(target) => import(auth, target).await.map(Into::into),
             Self::Create(params) => submit_activity(
@@ -173,6 +178,8 @@ async fn fetch_private_key(auth: &ResolvedAuth, id: Uuid) -> Result<PrivateKey> 
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+
     use clap::{Parser, error::ErrorKind};
 
     use super::{AddressFormat, Curve, KeyFormat, PrivateKeyCommand};
@@ -206,11 +213,11 @@ mod tests {
         else {
             panic!("expected import");
         };
-        assert_eq!(name, "hot");
+        assert_eq!(String::from(name), "hot");
         assert_eq!(curve, Curve::Secp256k1);
         assert_eq!(address_formats, [AddressFormat::Ethereum]);
         assert_eq!(key_format, KeyFormat::Hexadecimal);
-        assert!(from_file.is_none());
+        assert_eq!(from_file, None);
 
         let rejected: &[(&[&str], &str)] = &[
             (
@@ -233,7 +240,7 @@ mod tests {
                     "--curve",
                     "CURVE_UNSPECIFIED",
                 ],
-                "unknown curve",
+                r#"unknown curve "CURVE_UNSPECIFIED"; expected a CURVE_ name"#,
             ),
             (
                 &[
@@ -246,13 +253,17 @@ mod tests {
                     "--address-format",
                     "ADDRESS_FORMAT_UNSPECIFIED",
                 ],
-                "unknown address format",
+                r#"unknown address format "ADDRESS_FORMAT_UNSPECIFIED"; expected an ADDRESS_FORMAT_ name"#,
             ),
         ];
         for (args, message) in rejected {
             let error = PrivateKeyParser::try_parse_from(args.iter().copied()).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::ValueValidation, "{error}");
-            assert!(error.to_string().contains(message), "{error}");
+            assert_eq!(
+                error.source().map(ToString::to_string).as_deref(),
+                Some(*message),
+                "{error}"
+            );
         }
     }
 }
