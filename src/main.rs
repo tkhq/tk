@@ -3,13 +3,17 @@
 mod auth;
 mod cli;
 mod errors;
+mod export;
 mod gpg;
+mod import;
 mod keygen;
 mod logging;
 mod operations;
+mod organizations;
 mod outcome;
 mod output;
 mod path_segment;
+mod private_keys;
 mod profile_name;
 mod registry;
 mod resources;

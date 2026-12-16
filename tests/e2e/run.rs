@@ -53,6 +53,13 @@ fn activity_failed(record: &Value) -> bool {
         && record["code"] == "api_error"
         && record["details"]["activity"]["status"] == "ACTIVITY_STATUS_FAILED"
 }
+fn pending_init(record: &Value) -> bool {
+    match record["data"]["activity"]["type"].as_str() {
+        Some("ACTIVITY_TYPE_INIT_IMPORT_WALLET" | "ACTIVITY_TYPE_INIT_IMPORT_PRIVATE_KEY") => true,
+        Some("ACTIVITY_TYPE_IMPORT_WALLET" | "ACTIVITY_TYPE_IMPORT_PRIVATE_KEY") => false,
+        other => panic!("unexpected pending import activity {other:?}: {record}"),
+    }
+}
 fn transient(record: &Value) -> bool {
     record["reason"] == "command_error"
         && (record["code"] == "network_error"
@@ -173,15 +180,16 @@ impl Run {
                 "oauthProviders": [],
             }],
             "rootQuorumThreshold": 1,
-        });
-        let created = run.submit_activity_as(
+        })
+        .to_string();
+        // The activity is on the parent; this sub-organization does not exist yet.
+        let created = run.submit_as(
+            run.parent()
+                .args(["organization", "create", "--input-json", &parameters]),
+            "organization.create",
             &|| run.parent(),
-            "/public/v1/submit/create_sub_organization",
-            "ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V7",
-            &run.config.organization_id.to_string(),
-            &parameters,
         );
-        let created = result(&created, "createSubOrganizationResultV7");
+        let created = result(&created, "createSubOrganizationResultV8");
         let sub_org = created["subOrganizationId"]
             .as_str()
             .unwrap_or_else(|| panic!("sub-organization id missing: {created}"))
@@ -254,14 +262,18 @@ impl Run {
         cmd
     }
 
-    /// Admin key scoped to the parent organization.
-    fn parent(&self) -> Command {
+    fn root_of(&self, org: &str) -> Command {
         Self::with_bundle(
             self.cli(),
-            &self.config.organization_id.to_string(),
+            org,
             &self.config.public_key,
             &self.config.private_key.0,
         )
+    }
+
+    /// Admin key scoped to the parent organization. Tests stay inside [`Self::org`].
+    fn parent(&self) -> Command {
+        self.root_of(&self.config.organization_id.to_string())
     }
 
     fn admin_at(&self, base: &str) -> Command {
@@ -483,31 +495,60 @@ impl Run {
         }
     }
 
-    /// Runs `secret export` until it delivers the value, handling approval
+    /// Runs an export `command` until it delivers the value, handling approval
     /// and transient activity failures.
-    pub(crate) fn export(&self, cmd: &mut Command) -> Value {
+    pub(crate) fn export(&self, cmd: &mut Command, command: &str) -> Value {
         for attempt in 1..=ATTEMPTS {
             let (exit, record, stdout) = self.attempt(cmd);
             if exit != Some(0) {
                 if activity_failed(&record) && attempt < ATTEMPTS {
                     eprintln!(
-                        "secret.export failed server-side, attempt {attempt}/{ATTEMPTS}: {record}"
+                        "{command} failed server-side, attempt {attempt}/{ATTEMPTS}: {record}"
                     );
                     backoff(attempt);
                     continue;
                 }
-                panic!("secret.export failed\nstdout: {stdout}");
+                panic!("{command} failed\nstdout: {stdout}");
             }
-            assert_eq!(record["command"], "secret.export", "{record}");
+            assert_eq!(record["command"], command, "{record}");
             match record["status"].as_str() {
                 Some("completed") => return record,
                 Some("pending") => {
                     self.wait(&id_of(&record));
                 }
-                other => panic!("unexpected secret.export status {other:?}: {record}"),
+                other => panic!("unexpected {command} status {other:?}: {record}"),
             }
         }
-        panic!("secret.export did not deliver within {ATTEMPTS} attempts")
+        panic!("{command} did not deliver within {ATTEMPTS} attempts")
+    }
+
+    /// Runs an import `command` until it delivers the imported record.
+    /// Pending initialization is waited on and the command is rerun. A pending
+    /// final import is waited on and that completed record is returned.
+    pub(crate) fn import(&self, cmd: &mut Command, command: &str) -> Value {
+        for attempt in 1..=ATTEMPTS {
+            let (exit, record, stdout) = self.attempt(cmd);
+            if exit != Some(0) {
+                if activity_failed(&record) && attempt < ATTEMPTS {
+                    eprintln!(
+                        "{command} failed server-side, attempt {attempt}/{ATTEMPTS}: {record}"
+                    );
+                    backoff(attempt);
+                    continue;
+                }
+                panic!("{command} failed\nstdout: {stdout}");
+            }
+            assert_eq!(record["command"], command, "{record}");
+            match record["status"].as_str() {
+                Some("completed") => return record,
+                Some("pending") if pending_init(&record) => {
+                    self.wait(&id_of(&record));
+                }
+                Some("pending") => return self.wait(&id_of(&record)),
+                other => panic!("unexpected {command} status {other:?}: {record}"),
+            }
+        }
+        panic!("{command} did not deliver within {ATTEMPTS} attempts")
     }
 
     /// Submits a raw activity request as `bundle` and returns its completed
@@ -959,10 +1000,10 @@ impl Run {
         }
     }
 
-    // Deletes the sub-organization, re-submitting server-side failures.
+    /// Deletes a sub-organization rooted by the admin key, re-submitting server-side failures.
     fn delete_sub_organization(&self, sub_org: &str) {
         self.submit_activity_as(
-            &|| self.admin(),
+            &|| self.root_of(sub_org),
             "/public/v1/submit/delete_sub_organization",
             "ACTIVITY_TYPE_DELETE_SUB_ORGANIZATION",
             sub_org,

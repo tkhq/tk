@@ -47,6 +47,9 @@ fn transient(error: &TurnkeyClientError) -> bool {
         | TurnkeyClientError::StamperError(_)
         | TurnkeyClientError::UnexpectedSingletonCount(_, _)
         | TurnkeyClientError::UnexpectedResultCount(_, _, _)
+        | TurnkeyClientError::InvalidReceiptStamp(_)
+        | TurnkeyClientError::InvalidSubmissionActivity(_)
+        | TurnkeyClientError::SubmissionFailed(_)
         | TurnkeyClientError::EnclaveEncrypt(_) => false,
     }
 }

@@ -6,18 +6,23 @@ description: Inspect, approve, reject, and wait for Turnkey activities with tk, 
 # Monitoring activities
 
 Every mutation is an activity. This workflow resumes one by id, casts a vote
-on it, and reads who voted. Resuming never resubmits the original command.
+on it, and reads who voted. Resume by id unless `data.nextStep` says to rerun
+the same command.
 
 ## Reference
 
 - [activities](../../docs/activities.md): `activity` command records and exit codes.
-- [secrets](../../docs/secrets.md): the two commands that are rerun rather than resumed.
+- [secrets](../../docs/secrets.md): rerunning `secret export` and `secret env` after approval.
+- [resources](../../docs/resources.md): rerunning a wallet or private-key export or import when `data.nextStep` says to.
 
 ## Rules
 
-- Resume by activity id. The only mutations that are rerun are
-  `secret export`, `secret env`, and `session provision`, which detect their
-  own pending work.
+- Resume by activity id. Rerun the same command only when it carries local
+  state a wait cannot: `secret export` and `secret env`; a pending
+  `wallet export`, `wallet account export`, `private-key export`,
+  `wallet import`, or `private-key import` whose `data.nextStep` says to
+  rerun; and `session provision`, which reports `alreadyRegistered: true`
+  instead of registering a key twice.
 - Before approving, verify the target: the organization, the activity type,
   and the parameters (for a key registration, the target `userId`, the
   `publicKey`, and the lifetime). Target tags are not policy-visible, so
@@ -109,8 +114,10 @@ Inputs: the activity id from the pending record, and the approver's profile
 - `activity get` fails with `not_found`: the id belongs to another
   organization or was mistyped. Check `--profile` and the id.
 - A `secret export` or `secret env` is pending: do not `activity wait` it to
-  completion and expect the value. Approve it, then rerun the same
-  `secret` command from the same credential and home directory.
+  completion and expect the value. Approve it, then rerun the same command
+  from the same credential and home directory. Do the same for a pending
+  wallet or private-key export or import whose `data.nextStep` says to rerun.
+  A pending final import has no `nextStep`; resume that one with `activity wait`.
 
 ## Related Skills
 

@@ -43,6 +43,8 @@ Subcommands:
 - [`tk api-key`](#tk-api-key): Manage registered API credentials
 - [`tk wallet`](#tk-wallet): Manage wallets and accounts
 - [`tk sign`](#tk-sign): Sign payloads and serialized transactions
+- [`tk organization`](#tk-organization): Create sub-organizations
+- [`tk private-key`](#tk-private-key): Manage private keys
 - [`tk secret`](#tk-secret): Manage encrypted secrets
 - [`tk session`](#tk-session): Rotate short-lived credentials for agent profiles
 - [`tk gpg`](#tk-gpg): Sign with PGP keys backed by wallet accounts
@@ -715,6 +717,8 @@ Subcommands:
 - [`tk wallet get`](#tk-wallet-get): Fetch one wallet by ID
 - [`tk wallet create`](#tk-wallet-create): Create a wallet from a `CreateWalletIntent` parameters object
 - [`tk wallet update`](#tk-wallet-update): Update a wallet from an `UpdateWalletIntent` parameters object
+- [`tk wallet export`](#tk-wallet-export): Export a wallet's mnemonic
+- [`tk wallet import`](#tk-wallet-import): Encrypt and import a mnemonic as a new wallet
 - [`tk wallet account`](#tk-wallet-account): Manage wallet accounts
 
 #### `tk wallet list`
@@ -771,6 +775,32 @@ Constraints:
 
 - exactly one of `--input-json`, `--input-file`
 
+#### `tk wallet export`
+
+Export a wallet's mnemonic
+
+```
+tk wallet export [OPTIONS] --id <ID>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--id <ID>` | required | Wallet ID |
+| `--out <OUT>` |  | Write the mnemonic to this new file (0600) instead of stdout |
+
+#### `tk wallet import`
+
+Encrypt and import a mnemonic as a new wallet
+
+```
+tk wallet import [OPTIONS] --name <NAME>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--name <NAME>` | required | Name of the new wallet |
+| `--from-file <FROM_FILE>` |  | File holding the mnemonic; without it, the mnemonic is read from stdin or a no-echo prompt |
+
 #### `tk wallet account`
 
 Manage wallet accounts
@@ -783,6 +813,7 @@ Subcommands:
 
 - [`tk wallet account list`](#tk-wallet-account-list): List accounts in one wallet, one page at a time
 - [`tk wallet account create`](#tk-wallet-account-create): Create accounts from a `CreateWalletAccountsIntent` parameters object
+- [`tk wallet account export`](#tk-wallet-account-export): Export one wallet account's private key
 
 ##### `tk wallet account list`
 
@@ -814,6 +845,20 @@ tk wallet account create [OPTIONS] <--input-json <INPUT_JSON>|--input-file <INPU
 Constraints:
 
 - exactly one of `--input-json`, `--input-file`
+
+##### `tk wallet account export`
+
+Export one wallet account's private key
+
+```
+tk wallet account export [OPTIONS] --address <ADDRESS>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--address <ADDRESS>` | required | Address of the account |
+| `--key-format <KEY_FORMAT>` | default `hexadecimal`; one of `hexadecimal`, `solana` | Encoding of the exported key |
+| `--out <OUT>` |  | Write the key to this new file (0600) instead of stdout |
 
 ### `tk sign`
 
@@ -861,6 +906,118 @@ tk sign transaction [OPTIONS] <--input-json <INPUT_JSON>|--input-file <INPUT_FIL
 Constraints:
 
 - exactly one of `--input-json`, `--input-file`
+
+### `tk organization`
+
+Create sub-organizations
+
+```
+tk organization [OPTIONS] <COMMAND>
+```
+
+Subcommands:
+
+- [`tk organization create`](#tk-organization-create): Create a sub-organization from a `CreateSubOrganizationIntentV8` parameters object
+
+#### `tk organization create`
+
+Create a sub-organization from a `CreateSubOrganizationIntentV8` parameters object
+
+```
+tk organization create [OPTIONS] <--input-json <INPUT_JSON>|--input-file <INPUT_FILE>>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--input-json <INPUT_JSON>` |  | Inline JSON parameters (no activity envelope) |
+| `--input-file <INPUT_FILE>` |  | Read JSON parameters from a file, or - for stdin |
+
+Constraints:
+
+- exactly one of `--input-json`, `--input-file`
+
+### `tk private-key`
+
+Manage private keys
+
+```
+tk private-key [OPTIONS] <COMMAND>
+```
+
+Subcommands:
+
+- [`tk private-key list`](#tk-private-key-list): List private keys
+- [`tk private-key get`](#tk-private-key-get): Fetch one private key by ID
+- [`tk private-key create`](#tk-private-key-create): Create private keys from a `CreatePrivateKeysIntentV2` parameters object
+- [`tk private-key export`](#tk-private-key-export): Export a private key
+- [`tk private-key import`](#tk-private-key-import): Encrypt and import a new named private key
+
+#### `tk private-key list`
+
+List private keys
+
+```
+tk private-key list [OPTIONS]
+```
+
+#### `tk private-key get`
+
+Fetch one private key by ID
+
+```
+tk private-key get [OPTIONS] --id <ID>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--id <ID>` | required | Private key ID |
+
+#### `tk private-key create`
+
+Create private keys from a `CreatePrivateKeysIntentV2` parameters object
+
+```
+tk private-key create [OPTIONS] <--input-json <INPUT_JSON>|--input-file <INPUT_FILE>>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--input-json <INPUT_JSON>` |  | Inline JSON parameters (no activity envelope) |
+| `--input-file <INPUT_FILE>` |  | Read JSON parameters from a file, or - for stdin |
+
+Constraints:
+
+- exactly one of `--input-json`, `--input-file`
+
+#### `tk private-key export`
+
+Export a private key
+
+```
+tk private-key export [OPTIONS] --id <ID>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--id <ID>` | required | Private key ID |
+| `--key-format <KEY_FORMAT>` | default `hexadecimal`; one of `hexadecimal`, `solana` | Encoding of the exported key |
+| `--out <OUT>` |  | Write the key to this new file (0600) instead of stdout |
+
+#### `tk private-key import`
+
+Encrypt and import a new named private key
+
+```
+tk private-key import [OPTIONS] --name <NAME> --curve <CURVE>
+```
+
+| Argument | Notes | Description |
+|---|---|---|
+| `--name <NAME>` | required | Name of the new private key |
+| `--curve <CURVE>` | required | Curve of the key, such as `CURVE_SECP256K1` |
+| `--address-format <ADDRESS_FORMAT> (repeatable)` |  | Address format to derive, such as `ADDRESS_FORMAT_ETHEREUM` |
+| `--key-format <KEY_FORMAT>` | default `hexadecimal`; one of `hexadecimal`, `solana` | Encoding of the key being imported |
+| `--from-file <FROM_FILE>` |  | File holding the key; without it, the key is read from stdin or a no-echo prompt |
 
 ### `tk secret`
 

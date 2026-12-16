@@ -23,7 +23,9 @@ use crate::{
     gpg::{self, GpgCommand},
     keygen::GenerateArgs,
     operations::{ActivityCommand, RequestArgs, run_activity},
+    organizations::{OrganizationCommand, PreparedOrganizationCommand},
     output::{ColorChoice, Ctx, ErrorMessage, MessageFormat, Shell, StdCtx},
+    private_keys::{PreparedPrivateKeyCommand, PrivateKeyCommand},
     resources::{ApiKeyCommand, PolicyCommand, PreparedResource, UserCommand},
     secrets::{PreparedSecret, SecretCommand},
     sessions::{self, SessionCommand},
@@ -210,10 +212,21 @@ async fn run_operation(
             command: ApiKeyCommands::Remote(command),
         } => run_prepared(command.prepare(), options, PreparedResource::run).await,
         Operation::Wallet { command } => {
-            run_prepared(command.prepare(), options, PreparedWalletCommand::run).await
+            let prepared = command.prepare(ctx.is_non_interactive());
+            let result = run_prepared(prepared, options, PreparedWalletCommand::run).await;
+            return emit(&mut ctx, result);
         }
         Operation::Sign { command } => {
-            run_prepared(command.prepare(), options, PreparedWalletCommand::run).await
+            let result = run_prepared(command.prepare(), options, PreparedWalletCommand::run).await;
+            return emit(&mut ctx, result);
+        }
+        Operation::Organization { command } => {
+            run_prepared(command.prepare(), options, PreparedOrganizationCommand::run).await
+        }
+        Operation::PrivateKey { command } => {
+            let prepared = command.prepare(ctx.is_non_interactive());
+            let result = run_prepared(prepared, options, PreparedPrivateKeyCommand::run).await;
+            return emit(&mut ctx, result);
         }
         Operation::Secret { command } => {
             let result = run_prepared(
@@ -388,6 +401,16 @@ enum Operation {
         #[command(subcommand)]
         command: SignCommand,
     },
+    /// Create sub-organizations.
+    Organization {
+        #[command(subcommand)]
+        command: OrganizationCommand,
+    },
+    /// Manage private keys.
+    PrivateKey {
+        #[command(subcommand)]
+        command: PrivateKeyCommand,
+    },
     /// Manage encrypted secrets.
     Secret {
         #[command(subcommand)]
@@ -451,6 +474,8 @@ impl Operation {
             Operation::ApiKey { .. } => "api-key",
             Operation::Wallet { .. } => "wallet",
             Operation::Sign { .. } => "sign",
+            Operation::Organization { .. } => "organization",
+            Operation::PrivateKey { .. } => "private-key",
             Operation::Secret { .. } => "secret",
             Operation::Session { .. } => "session",
             Operation::Gpg { .. } => "gpg",

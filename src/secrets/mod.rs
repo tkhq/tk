@@ -2,23 +2,21 @@ mod delete;
 mod env;
 mod export;
 mod import;
-mod input;
+pub(crate) mod input;
 
-use std::{
-    fmt::{self, Display, Formatter},
-    fs,
-    path::PathBuf,
-};
+use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{ArgGroup, Args, Subcommand};
 use input::{SecretName, SecretRef, Selector, UniqueKeyValues, parse_key_value, read_value};
-use serde::{Serialize, Serializer};
 use turnkey_client::generated::immutable::models::v1::KeyValue;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{auth::ResolvedAuth, errors::InvalidInput, operations::OperationOutput};
+use crate::{
+    auth::ResolvedAuth,
+    export::{SecretOutput, new_out_file},
+};
 
 #[derive(Debug, Subcommand)]
 pub enum SecretCommand {
@@ -167,7 +165,7 @@ impl SecretCommand {
                 properties,
             } => {
                 let properties = UniqueKeyValues::parse(properties, "--property")?;
-                let value = read_value(from_file.as_deref(), non_interactive)?;
+                let value = read_value(from_file.as_deref(), non_interactive, "secret value")?;
                 PreparedSecret::Import {
                     name,
                     value,
@@ -190,56 +188,12 @@ impl SecretCommand {
                 secret,
                 out,
                 context,
-            } => {
-                if let Some(path) = &out
-                    && fs::symlink_metadata(path).is_ok()
-                {
-                    return Err(
-                        InvalidInput(format!("refusing to overwrite {}", path.display())).into(),
-                    );
-                }
-                PreparedSecret::Export {
-                    secret: secret.into(),
-                    out,
-                    context: UniqueKeyValues::parse(context, "--context")?,
-                }
-            }
+            } => PreparedSecret::Export {
+                secret: secret.into(),
+                out: new_out_file(out)?,
+                context: UniqueKeyValues::parse(context, "--context")?,
+            },
         })
-    }
-}
-
-pub struct SecretOutput {
-    record: OperationOutput,
-    plain: Option<Zeroizing<String>>,
-}
-
-impl From<OperationOutput> for SecretOutput {
-    fn from(record: OperationOutput) -> Self {
-        Self {
-            record,
-            plain: None,
-        }
-    }
-}
-
-impl Drop for SecretOutput {
-    fn drop(&mut self) {
-        self.record.zeroize_data();
-    }
-}
-
-impl Serialize for SecretOutput {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.record.serialize(serializer)
-    }
-}
-
-impl Display for SecretOutput {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match &self.plain {
-            Some(value) => f.write_str(value),
-            None => self.record.fmt(f),
-        }
     }
 }
 

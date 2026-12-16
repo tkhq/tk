@@ -97,11 +97,14 @@ window closes; run it again with the same id. It exits `1` with
 `code: "api_error"` and `details.activity` when the activity ended rejected or
 failed.
 
-Two commands are documented as idempotent and are rerun rather than resumed:
 `secret export` (and `secret env`, which is a batch of exports) picks up its
-own pending export when rerun by the same credential from the same home, and
+own pending export when rerun by the same credential from the same home.
 `session provision` reports `alreadyRegistered: true` instead of registering a
-key twice. Every other mutation is resumed with `activity wait`.
+key twice. A pending `wallet export`, `wallet account export`,
+`private-key export`, `wallet import`, or `private-key import` is rerun after
+approval when `data.nextStep` says to run the same command again. Every other
+mutation, including a pending final import with no `nextStep`, is resumed with
+`activity wait`.
 
 ## Error codes
 
