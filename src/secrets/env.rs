@@ -20,7 +20,7 @@ use super::{
 use crate::{
     auth::{ResolvedAuth, state_dir},
     errors::{InvalidInput, Malformed, PendingApprovals},
-    export::{Binding, ExportTarget, Exported, SecretOutput, export_value, remove},
+    export::{ExportTarget, Exported, SecretOutput, export_value, remove},
     operations::OperationOutput,
 };
 
@@ -116,17 +116,14 @@ pub(super) async fn run(auth: ResolvedAuth, selector: Selector) -> Result<Secret
     let mut pending_names: Vec<String> = Vec::new();
     let mut env: BTreeMap<String, Zeroizing<String>> = BTreeMap::new();
     let mut consumed: Vec<PathBuf> = Vec::new();
-    let binding = Binding::of(&auth);
-    let pending_dir = binding.pending_dir(&state_dir);
     for (var, Selected { name, secret_id }) in selected {
         let attempt = export_value(
-            &pending_dir,
+            &state_dir,
             &quorum,
-            binding.clone(),
             &auth,
             ExportTarget::Secret {
                 id: secret_id,
-                context: UniqueKeyValues::empty().into(),
+                context: UniqueKeyValues::empty(),
             },
         )
         .await?;

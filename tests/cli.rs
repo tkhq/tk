@@ -4,7 +4,7 @@ use std::{error::Error, fs, iter::successors};
 
 use assert_cmd::Command;
 use predicates::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{Value, from_slice, json};
 use ssh_key::{
     Mpint, PublicKey,
     public::{KeyData, RsaPublicKey},
@@ -76,7 +76,7 @@ fn config_command_is_unknown() {
         .get_output()
         .stdout
         .clone();
-    let record: Value = serde_json::from_slice(&output).expect("usage error is JSON");
+    let record: Value = from_slice(&output).expect("usage error is JSON");
     assert_eq!(record["code"], "usage_error");
 }
 
@@ -100,7 +100,7 @@ fn config_path_flag_is_unknown_and_environment_is_ignored() {
         .get_output()
         .stdout
         .clone();
-    let record: Value = serde_json::from_slice(&output).expect("usage error is JSON");
+    let record: Value = from_slice(&output).expect("usage error is JSON");
     assert_eq!(record["code"], "usage_error");
     assert!(
         record["message"]
@@ -119,7 +119,7 @@ fn config_path_flag_is_unknown_and_environment_is_ignored() {
         .stdout
         .clone();
     assert_eq!(
-        serde_json::from_slice::<Value>(&output).expect("profile list is JSON"),
+        from_slice::<Value>(&output).expect("profile list is JSON"),
         json!({
             "schemaVersion": 1,
             "reason": "command_result",
@@ -149,7 +149,7 @@ fn empty_ssh_registry_is_an_invalid_input() {
         .get_output()
         .stdout
         .clone();
-    let record: Value = serde_json::from_slice(&output).expect("runtime error is JSON");
+    let record: Value = from_slice(&output).expect("runtime error is JSON");
     assert_eq!(record["code"], "invalid_input");
     assert_eq!(
         record["message"],
@@ -260,7 +260,7 @@ active_profile = 3
             .get_output()
             .stdout
             .clone();
-        let record: Value = serde_json::from_slice(&output)?;
+        let record: Value = from_slice(&output)?;
         assert_eq!(record["code"], code, "{contents}");
         assert_eq!(
             record["message"],
@@ -278,8 +278,7 @@ fn usage_errors_follow_the_json_protocol() {
         .args(["--message-format=json", "unknown-command"])
         .assert()
         .code(2);
-    let record: Value =
-        serde_json::from_slice(&result.get_output().stdout).expect("usage error is JSON");
+    let record: Value = from_slice(&result.get_output().stdout).expect("usage error is JSON");
     assert_eq!(record["reason"], "command_error");
     assert_eq!(record["code"], "usage_error");
     assert!(result.get_output().stderr.is_empty());
@@ -326,8 +325,7 @@ fn agent_start_rejects_bad_destination_constraint_inputs() {
     };
 
     let record = |command: &mut Command, code: i32| -> Value {
-        serde_json::from_slice(&command.assert().code(code).get_output().stdout)
-            .expect("the failure is JSON")
+        from_slice(&command.assert().code(code).get_output().stdout).expect("the failure is JSON")
     };
 
     assert_eq!(
@@ -474,7 +472,7 @@ fn solana_key_format_is_refused_before_authentication() {
             .get_output()
             .stdout
             .clone();
-        let record: Value = serde_json::from_slice(&output).expect("runtime error is JSON");
+        let record: Value = from_slice(&output).expect("runtime error is JSON");
         assert_eq!(record["code"], "invalid_input", "{arguments:?}");
         assert_eq!(record["message"], message, "{arguments:?}");
     }
@@ -496,6 +494,6 @@ fn private_key_ids_are_usage_errors() {
         .get_output()
         .stdout
         .clone();
-    let record: Value = serde_json::from_slice(&output).expect("usage error is JSON");
+    let record: Value = from_slice(&output).expect("usage error is JSON");
     assert_eq!(record["code"], "usage_error");
 }

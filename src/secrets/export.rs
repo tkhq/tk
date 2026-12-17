@@ -1,7 +1,3 @@
-//! Lists secrets, resolves names, and exports secret values.
-
-use std::path::PathBuf;
-
 use anyhow::{Context, Result};
 use serde_json::{json, to_value};
 use turnkey_client::generated::{
@@ -14,9 +10,9 @@ use super::{
     input::{SecretName, SecretRef, UniqueKeyValues, quorum_for},
 };
 use crate::{
-    auth::{ResolvedAuth, build_turnkey_client},
+    auth::{ResolvedAuth, build_turnkey_client, state_dir},
     errors::{InvalidInput, MissingResource},
-    export::{ExportTarget, SecretOutput, export},
+    export::{ExportTarget, NewFile, SecretOutput, export},
     operations::{OperationOutput, query},
 };
 
@@ -125,17 +121,18 @@ pub(super) async fn resolve_name(auth: &ResolvedAuth, name: SecretName) -> Resul
 pub(super) async fn run(
     auth: ResolvedAuth,
     secret: SecretRef,
-    out: Option<PathBuf>,
+    out: Option<NewFile>,
     context: UniqueKeyValues,
 ) -> Result<SecretOutput> {
     let quorum = quorum_for(auth.api_base_url.as_str())?;
+    let state = state_dir()?;
     let secret_id = match secret {
         SecretRef::Id(id) => id,
         SecretRef::Name(name) => resolve_name(&auth, name).await?,
     };
     let target = ExportTarget::Secret {
         id: secret_id,
-        context: context.into(),
+        context,
     };
-    export(&auth, &quorum, target, out).await
+    export(&state, &auth, &quorum, target, out).await
 }

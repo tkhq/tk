@@ -190,6 +190,22 @@ impl OperationOutput {
         self.data
     }
 
+    pub(crate) fn map_data(self, f: impl FnOnce(&mut Value)) -> Self {
+        let Self {
+            command,
+            mut data,
+            activity,
+            human: _,
+        } = self;
+        f(&mut data);
+        Self {
+            command,
+            data,
+            activity,
+            human: None,
+        }
+    }
+
     pub(crate) fn zeroize_data(&mut self) {
         fn walk(value: &mut Value) {
             match value {
@@ -528,19 +544,20 @@ fn submission_result(command: &'static str, data: Value) -> Result<OperationOutp
         )
         .into());
     }
-    Ok(terminal(OperationOutput::result(command, data), true)?.without_voter_users())
+    terminal(OperationOutput::result(command, data), true)
 }
 
 fn terminal(output: OperationOutput, submitted: bool) -> Result<OperationOutput> {
     let Some(activity) = output.activity else {
-        return Ok(output);
+        return Ok(output.without_voter_users());
     };
     let (kind, message) = match Status::of(&activity) {
         Status::Completed | Status::Pending => {
             return Ok(OperationOutput {
                 activity: Some(activity),
                 ..output
-            });
+            }
+            .without_voter_users());
         }
         Status::Rejected => (ActivityErrorKind::NotCompleted, "activity rejected"),
         Status::Failed => (ActivityErrorKind::NotCompleted, "activity failed"),
@@ -559,7 +576,7 @@ fn terminal(output: OperationOutput, submitted: bool) -> Result<OperationOutput>
 }
 
 pub(crate) fn observed(command: &'static str, data: Value) -> Result<OperationOutput> {
-    Ok(terminal(OperationOutput::result(command, data), false)?.without_voter_users())
+    terminal(OperationOutput::result(command, data), false)
 }
 
 fn with_target(error: Error, target: Value) -> Error {
@@ -724,7 +741,7 @@ async fn wait(auth: &ResolvedAuth, id: Uuid, seconds: u64) -> Result<OperationOu
                 Ok(value) => {
                     let output = OperationOutput::result(command, value);
                     if !output.is_pending() {
-                        return Ok(terminal(output, false)?.without_voter_users());
+                        return terminal(output, false);
                     }
                     last = output.activity;
                 }
@@ -816,12 +833,11 @@ async fn vote(auth: &ResolvedAuth, id: Uuid, approve: bool) -> Result<OperationO
             query_activity(auth, &wire_id).await?
         };
         let output = OperationOutput::result(command, data);
-        let output = if !approve && matches!(output.status(), Status::Rejected) {
-            output
+        if !approve && matches!(output.status(), Status::Rejected) {
+            Ok(output.without_voter_users())
         } else {
-            terminal(output, true)?
-        };
-        Ok(output.without_voter_users())
+            terminal(output, true)
+        }
     }
     .await;
     submitted.map_err(|error| with_target(error, target))

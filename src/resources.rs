@@ -1,5 +1,6 @@
 use std::{
     convert::Infallible,
+    fmt::{self, Display, Formatter},
     fs,
     io::{self, Read},
     path::PathBuf,
@@ -8,7 +9,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, from_slice, to_value};
 use turnkey_api_key_stamper::TurnkeyP256ApiKey;
 use turnkey_client::generated::{
@@ -166,11 +167,41 @@ pub struct ApiKeyListArgs {
     long_lived: bool,
 }
 
-fn parse_name(raw: &str) -> Result<String, String> {
-    if raw.trim().is_empty() {
-        Err("name must not be blank".into())
-    } else {
-        Ok(raw.to_owned())
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) struct Name(String);
+
+impl Name {
+    pub(crate) fn parse(raw: &str) -> Result<Self, String> {
+        Self::try_from(raw.to_owned())
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for Name {
+    type Error = String;
+
+    fn try_from(raw: String) -> Result<Self, String> {
+        if raw.trim().is_empty() {
+            Err("name must not be blank".into())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+}
+
+impl From<Name> for String {
+    fn from(Name(name): Name) -> Self {
+        name
+    }
+}
+
+impl Display for Name {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -201,8 +232,8 @@ pub struct CreateUserArgs {
     #[command(flatten)]
     body: BodySource,
     /// Name of the single user to create.
-    #[arg(long, value_parser = parse_name)]
-    user_name: Option<String>,
+    #[arg(long, value_parser = Name::parse)]
+    user_name: Option<Name>,
     /// Email of the user.
     #[arg(long, requires = "user_name")]
     email: Option<String>,
@@ -234,8 +265,8 @@ pub struct CreateTagArgs {
     #[command(flatten)]
     body: BodySource,
     /// Name of the new tag, with no members.
-    #[arg(long, value_parser = parse_name)]
-    name: Option<String>,
+    #[arg(long, value_parser = Name::parse)]
+    name: Option<Name>,
 }
 
 #[derive(Clone, Debug, ValueEnum)]
@@ -251,8 +282,8 @@ pub struct CreatePolicyArgs {
     #[command(flatten)]
     body: BodySource,
     /// Name of the policy.
-    #[arg(long, requires_all = ["effect", "rule"], value_parser = parse_name)]
-    name: Option<String>,
+    #[arg(long, requires_all = ["effect", "rule"], value_parser = Name::parse)]
+    name: Option<Name>,
     /// Effect of the policy.
     #[arg(long, value_enum, requires = "name")]
     effect: Option<EffectArg>,
@@ -457,7 +488,7 @@ impl UserCommand {
                     }))
                     .collect();
                 let user = intent::UserParamsV4 {
-                    user_name,
+                    user_name: user_name.into(),
                     user_email: email,
                     user_phone_number: None,
                     api_keys,
@@ -482,7 +513,7 @@ impl UserCommand {
                     ..
                 }) => {
                     PreparedResource::Mutation(Mutation::CreateTag(intent::CreateUserTagIntent {
-                        user_tag_name,
+                        user_tag_name: user_tag_name.into(),
                         user_ids: vec![],
                     }))
                 }
@@ -516,7 +547,7 @@ impl PolicyCommand {
                 ..
             }) => {
                 PreparedResource::Mutation(Mutation::CreatePolicy(intent::CreatePolicyIntentV3 {
-                    policy_name,
+                    policy_name: policy_name.into(),
                     effect: match effect {
                         EffectArg::Allow => common::Effect::Allow,
                         EffectArg::Deny => common::Effect::Deny,
@@ -922,9 +953,9 @@ impl Query {
 #[cfg(test)]
 #[allow(clippy::disallowed_types)]
 mod tests {
-    use std::iter::once;
+    use std::{error::Error as _, iter::once};
 
-    use clap::Parser;
+    use clap::{Error, Parser, error::ErrorKind};
     use serde_json::{from_value, json, to_vec};
     use tempfile::NamedTempFile;
     use turnkey_client::generated::external::{activity::v1 as activity, data::v1::Timestamp};
@@ -1071,9 +1102,14 @@ mod tests {
             let Err(error) = prepare(&args) else {
                 panic!("input unexpectedly accepted: {args:?}");
             };
-            assert!(
-                error.to_string().contains("name must not be blank"),
-                "{args:?}: {error}"
+            let clap_error = error
+                .downcast_ref::<Error>()
+                .expect("a blank name is a clap parse error");
+            assert_eq!(clap_error.kind(), ErrorKind::ValueValidation, "{args:?}");
+            assert_eq!(
+                clap_error.source().map(ToString::to_string).as_deref(),
+                Some("name must not be blank"),
+                "{args:?}"
             );
         }
     }

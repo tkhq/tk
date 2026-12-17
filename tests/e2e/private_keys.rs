@@ -123,7 +123,7 @@ fn private_key_export_import_round_trip_in_both_formats() {
         ]),
         "private-key.export",
     );
-    assert!(written["data"].get("value").is_none(), "{written}");
+    assert_eq!(written["data"].get("value"), None, "{written}");
     assert_eq!(fs::read_to_string(&out).unwrap(), hex_key);
     assert_eq!(
         fs::metadata(&out).unwrap().permissions().mode() & 0o777,
