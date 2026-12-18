@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{
     duration::{ExpiresIn, human_seconds},
-    public_key::CompressedPublicKey,
+    public_key::RegisterablePublicKey,
 };
 use crate::{
     auth::ResolvedAuth,
@@ -32,9 +32,9 @@ pub struct ProvisionArgs {
     /// User who will own the new expiring API key.
     #[arg(long)]
     user_id: Uuid,
-    /// Compressed P256 public key (hex) printed by `tk session request`.
+    /// Public key printed by `tk session request`: compressed P256 hex, or an ML-DSA-44 public key.
     #[arg(long)]
-    public_key: CompressedPublicKey,
+    public_key: RegisterablePublicKey,
     /// Lifetime of the key, for example 7d, 48h, 30m.
     #[arg(long, default_value = "7d")]
     expires_in: ExpiresIn,
@@ -73,19 +73,18 @@ pub(super) async fn run(auth: ResolvedAuth, args: ProvisionArgs) -> Result<Opera
             updated_at: _,
             expiration_seconds,
         } = key;
-        return Ok(OperationOutput::result(
-            COMMAND,
-            json!({
-                "userId": user_id,
-                "expiresIn": expiration_seconds.map(human_seconds),
-                "expirationSeconds": expiration_seconds.map(|seconds| seconds.to_string()),
-                "publicKey": public_key,
-                "apiKeyId": api_key_id,
-                "apiKeyName": api_key_name,
-                "createdAt": created_at.map(|Timestamp { seconds, nanos: _ }| seconds),
-                "alreadyRegistered": true,
-            }),
-        ));
+        let mut record = json!({
+            "userId": user_id,
+            "expiresIn": expiration_seconds.map(human_seconds),
+            "expirationSeconds": expiration_seconds.map(|seconds| seconds.to_string()),
+            "publicKey": public_key.as_str(),
+            "apiKeyId": api_key_id,
+            "apiKeyName": api_key_name,
+            "createdAt": created_at.map(|Timestamp { seconds, nanos: _ }| seconds),
+            "alreadyRegistered": true,
+        });
+        public_key.insert_key_id(&mut record);
+        return Ok(OperationOutput::result(COMMAND, record));
     }
 
     let api_key_name = match label {
@@ -101,7 +100,10 @@ pub(super) async fn run(auth: ResolvedAuth, args: ProvisionArgs) -> Result<Opera
             api_keys: vec![ApiKeyParamsV2 {
                 api_key_name: api_key_name.clone(),
                 public_key: public_key.to_string(),
-                curve_type: ApiKeyCurve::P256,
+                curve_type: match &public_key {
+                    RegisterablePublicKey::P256(_) => ApiKeyCurve::P256,
+                    RegisterablePublicKey::MlDsa44(_) => ApiKeyCurve::MlDsa44,
+                },
                 expiration_seconds: Some(expires_in.seconds().to_string()),
             }],
             user_id: user_id.to_string(),
@@ -132,7 +134,7 @@ pub(super) async fn run(auth: ResolvedAuth, args: ProvisionArgs) -> Result<Opera
         "userId": user_id,
         "expiresIn": expires_in.to_string(),
         "expirationSeconds": expires_in.seconds().to_string(),
-        "publicKey": public_key,
+        "publicKey": public_key.as_str(),
         "apiKeyName": api_key_name,
         "apiKeyId": api_key_id,
         "activity": {
@@ -144,5 +146,6 @@ pub(super) async fn run(auth: ResolvedAuth, args: ProvisionArgs) -> Result<Opera
     if let Some(step) = next_step {
         data["nextStep"] = step.into();
     }
+    public_key.insert_key_id(&mut data);
     Ok(OperationOutput::result(COMMAND, data))
 }

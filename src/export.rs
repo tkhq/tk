@@ -388,12 +388,12 @@ pub(crate) struct Binding {
 }
 
 impl Binding {
-    pub(crate) fn of(auth: &ResolvedAuth) -> Self {
-        Self {
+    pub(crate) fn of(auth: &ResolvedAuth) -> Result<Self> {
+        Ok(Self {
             organization_id: auth.org_id,
             api_base_url: auth.api_base_url.as_str().trim_end_matches('/').to_owned(),
-            api_public_key: ApiKeyId::from(&auth.stamper),
-        }
+            api_public_key: ApiKeyId::try_from(&auth.stamper)?,
+        })
     }
 
     pub(crate) fn pending_dir(&self, state: &Path) -> PathBuf {
@@ -615,7 +615,7 @@ pub(crate) async fn export_value(
     auth: &ResolvedAuth,
     mut target: ExportTarget,
 ) -> Result<Exported> {
-    let binding = Binding::of(auth);
+    let binding = Binding::of(auth)?;
     let command = target.command();
     let path = json_file(&binding.pending_dir(state), &PendingStem(&target));
 

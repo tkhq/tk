@@ -37,7 +37,8 @@ tk session request --profile-name agent
 tk session request --profile-name agent --replace   # drop an unregistered request
 ```
 
-The profile must already exist. The request is remembered under
+The profile must already exist. The new credential uses that profile's curve.
+The request is remembered under
 `~/.config/turnkey/tk/sessions/pending/<profile>.json` until `activate` uses it.
 `userId` is read with the profile's current credential and is `null` only when
 that credential is no longer authorized; pass the user id to the provisioner
@@ -51,7 +52,8 @@ tk --profile provisioner session provision --user-id USER_UUID --public-key PK -
 ```
 
 Runs as the provisioner and submits `CREATE_API_KEYS_V2` with
-`expirationSeconds`. The record always shows `userId`, `expiresIn`, and
+`expirationSeconds` on the curve of the public key from `session request`.
+The record always shows `userId`, `expiresIn`, and
 `publicKey` so an approver can check them. If the key is already registered on
 that user the command reports it with `alreadyRegistered: true` and submits
 nothing, so re-running after approval is safe.

@@ -36,34 +36,32 @@ pub(super) async fn run(name: ProfileName) -> Result<OperationOutput> {
     } = pending;
 
     let key = read_key(&key_file).await?;
-    let public_key = ApiKeyId::from(&key);
+    let public_key = ApiKeyId::try_from(&key)?;
     let client = build_turnkey_client(key, &api_base_url)?;
-    let identity = whoami(&client, organization_id)
-        .await
-        .with_context(|| {
-            format!(
-                "pending credential {public_key} is not registered yet; have the provisioner run tk session provision --public-key {public_key}, or approve its activity, then retry"
-            )
-        })?;
+    let identity = whoami(&client, organization_id).await.with_context(|| {
+        let registered = public_key.record_public_key();
+        format!(
+            "pending credential {registered} is not registered yet; have the provisioner run tk session provision --public-key {registered}, or approve its activity, then retry"
+        )
+    })?;
 
     let previous = set_profile_key(&name, key_file.clone()).await?;
     let previous_public_key = read_key(&previous)
         .await
         .ok()
-        .map(|key| ApiKeyId::from(&key));
+        .map(|key| hex::encode(key.public_key()));
     let previous_removed = remove_generated_key(&previous).await;
     PendingSession::remove(&state, &name).await?;
 
-    Ok(OperationOutput::result(
-        COMMAND,
-        json!({
-            "profile": name,
-            "publicKey": public_key,
-            "keyFile": key_file,
-            "previousPublicKey": previous_public_key,
-            "previousKeyFile": previous,
-            "previousKeyFileRemoved": previous_removed,
-            "identity": identity,
-        }),
-    ))
+    let mut record = json!({
+        "profile": name,
+        "publicKey": public_key.record_public_key(),
+        "keyFile": key_file,
+        "previousPublicKey": previous_public_key,
+        "previousKeyFile": previous,
+        "previousKeyFileRemoved": previous_removed,
+        "identity": identity,
+    });
+    public_key.insert_key_id(&mut record);
+    Ok(OperationOutput::result(COMMAND, record))
 }

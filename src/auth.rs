@@ -43,7 +43,9 @@ use crate::{
     keygen::{GeneratedApiKey, ImportedApiKey, generate, import},
     operations::OperationOutput,
     profile_name::ProfileName,
-    sessions::public_key::ApiKeyId,
+    sessions::public_key::{
+        ApiKeyId, ML_DSA_44_PUBLIC_HEX_LEN, P256_COMPRESSED_HEX_LEN, P256_UNCOMPRESSED_HEX_LEN,
+    },
     ssh::registry::{
         SelectError as SshSelectError, SshKeyEntry, SshKeyName, SshKeyTable, StoredSshKey,
     },
@@ -204,10 +206,10 @@ impl KeyAlgorithm {
 
     fn of_public_key(public: &str) -> Result<Self> {
         match public.len() {
-            66 => Ok(Self::P256),
-            2624 => Ok(Self::MlDsa44),
+            P256_COMPRESSED_HEX_LEN | P256_UNCOMPRESSED_HEX_LEN => Ok(Self::P256),
+            ML_DSA_44_PUBLIC_HEX_LEN => Ok(Self::MlDsa44),
             _ => Err(InvalidInput(
-                "public credential must be a compressed P256 or an ML-DSA-44 public key".into(),
+                "public credential must be a compressed or uncompressed P256 public key, or an ML-DSA-44 public key".into(),
             )
             .into()),
         }
@@ -1159,10 +1161,10 @@ pub async fn run_auth(command: AuthCommand, options: &AuthOptions) -> Result<Ope
                 CredentialSource::Environment => None,
                 CredentialSource::Profile(name) => Some(name),
             };
-            Ok(OperationOutput::result(
-                "auth.status",
-                json!({"ready": true, "profile": profile, "organizationId": auth.org_id, "apiBaseUrl": auth.api_base_url, "publicKey": ApiKeyId::from(&auth.stamper), "credentialSource": source}),
-            ))
+            let id = ApiKeyId::try_from(&auth.stamper)?;
+            let mut record = json!({"ready": true, "profile": profile, "organizationId": auth.org_id, "apiBaseUrl": auth.api_base_url, "publicKey": id.record_public_key(), "credentialSource": source});
+            id.insert_key_id(&mut record);
+            Ok(OperationOutput::result("auth.status", record))
         }
         AuthCommand::Whoami => {
             let ResolvedAuth {
@@ -1172,7 +1174,7 @@ pub async fn run_auth(command: AuthCommand, options: &AuthOptions) -> Result<Ope
                 source,
                 http: _,
             } = resolve(options).await?;
-            let public_key = ApiKeyId::from(&stamper);
+            let public_key = ApiKeyId::try_from(&stamper)?;
             let client = build_turnkey_client(stamper, &api_base_url)?;
             let identity = whoami(&client, org_id)
                 .await
@@ -1236,7 +1238,7 @@ async fn login(args: LoginArgs, options: &AuthOptions) -> Result<OperationOutput
         .into());
     }
     let stamper = read_key(api_key_file).await?;
-    let public_key = ApiKeyId::from(&stamper);
+    let public_key = ApiKeyId::try_from(&stamper)?;
     let client = build_turnkey_client(stamper, api_base_url)?;
     let identity = whoami(&client, *organization_id).await.map_err(|error| {
         rejected(
@@ -1287,7 +1289,7 @@ pub async fn create_profile(
         }
         Entry::Vacant(slot) => slot,
     };
-    let (api_key_file, public_key, created, next_step) = match api_key_file {
+    let (api_key_file, id, created, next_step) = match api_key_file {
         Some(file) => {
             let ImportedApiKey { id, path, created } = import(&read_key(&file).await?).await?;
             let next_step = format!("run tk login --profile-name {}", slot.key());
@@ -1299,15 +1301,9 @@ pub async fn create_profile(
                 public_key: _,
                 path,
             } = generate(None, curve).await?;
-            let key = match curve {
-                KeyAlgorithm::P256 => id.registration(),
-                KeyAlgorithm::MlDsa44 => format!(
-                    "the publicKey in {} (API_KEY_CURVE_ML_DSA_44)",
-                    path.display()
-                ),
-            };
             let next_step = format!(
-                "register {key} on a user in organization {organization_id}, under Advanced settings when adding the API key in the dashboard, then run tk login --profile-name {}",
+                "register {} on a user in organization {organization_id}, under Advanced settings when adding the API key in the dashboard, then run tk login --profile-name {}",
+                id.registration(),
                 slot.key()
             );
             (path.clone(), id, Some(path), next_step)
@@ -1323,12 +1319,13 @@ pub async fn create_profile(
         "saved profile {name} with credential {}; {next_step}",
         profile.api_key_file.display()
     );
-    let record = json!({
+    let mut record = json!({
         "name": name,
         "profile": profile,
-        "publicKey": public_key,
+        "publicKey": id.record_public_key(),
         "nextStep": next_step,
     });
+    id.insert_key_id(&mut record);
     slot.insert(profile);
     if let Err(error) = save(&path, &registry).await {
         if let Some(created) = created {
@@ -1434,7 +1431,8 @@ pub async fn run_profile(
                 } = import(&read_key(&api_key_file).await?).await?;
                 created = new_file.then(|| key_file.clone());
                 let replaced = mem::replace(&mut profile.api_key_file, key_file);
-                record["publicKey"] = id.to_string().into();
+                record["publicKey"] = id.record_public_key().into();
+                id.insert_key_id(&mut record);
                 record["previousApiKeyFile"] = replaced.to_string_lossy().into();
                 record["previousApiKeyFileRemoved"] = false.into();
                 previous = Some(replaced).filter(|replaced| *replaced != profile.api_key_file);
@@ -1509,6 +1507,27 @@ mod tests {
             .unwrap_err()
             .kind(),
             ErrorKind::ArgumentConflict
+        );
+    }
+
+    #[test]
+    fn public_key_length_selects_p256_for_both_sec1_encodings() {
+        assert_eq!(
+            KeyAlgorithm::of_public_key(&"ab".repeat(33)).unwrap(),
+            KeyAlgorithm::P256
+        );
+        assert_eq!(
+            KeyAlgorithm::of_public_key(&"ab".repeat(65)).unwrap(),
+            KeyAlgorithm::P256
+        );
+        assert_eq!(
+            KeyAlgorithm::of_public_key(&"ab".repeat(1312)).unwrap(),
+            KeyAlgorithm::MlDsa44
+        );
+        let error = KeyAlgorithm::of_public_key("abcd").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "public credential must be a compressed or uncompressed P256 public key, or an ML-DSA-44 public key"
         );
     }
 

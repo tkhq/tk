@@ -1157,7 +1157,7 @@ tk session provision [OPTIONS] --user-id <USER_ID> --public-key <PUBLIC_KEY>
 | Argument | Notes | Description |
 |---|---|---|
 | `--user-id <USER_ID>` | required | User who will own the new expiring API key |
-| `--public-key <PUBLIC_KEY>` | required | Compressed P256 public key (hex) printed by `tk session request` |
+| `--public-key <PUBLIC_KEY>` | required | Public key printed by `tk session request`: compressed P256 hex, or an ML-DSA-44 public key |
 | `--expires-in <EXPIRES_IN>` | default `7d` | Lifetime of the key, for example 7d, 48h, 30m |
 | `--label <LABEL>` |  | Label of the API key; defaults to `session-EXPIRES_IN-UNIX_SECONDS`, for example session-7d-1789000000 |
 

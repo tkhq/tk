@@ -382,6 +382,7 @@ fn an_ml_dsa_44_credential_authenticates_its_user() {
     assert_eq!(generated["data"]["curve"], "ml-dsa-44");
     let public_key = generated["data"]["publicKey"].as_str().unwrap().to_string();
     assert_eq!(public_key.len(), 2624);
+    assert_eq!(generated["data"]["keyId"].as_str().unwrap().len(), 64);
 
     run.submit(
         run.admin().args([
@@ -414,7 +415,8 @@ fn an_ml_dsa_44_credential_authenticates_its_user() {
             "--api-key-file",
         ])
         .arg(&key_path));
-    let key_id = created["data"]["publicKey"].as_str().unwrap();
+    assert_eq!(created["data"]["publicKey"], public_key);
+    let key_id = created["data"]["keyId"].as_str().unwrap();
     assert_eq!(key_id.len(), 64, "{created}");
 
     let whoami = run.ok(run.cli().args(["--profile", &profile, "whoami"]));

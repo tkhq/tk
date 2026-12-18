@@ -34,14 +34,13 @@ impl GenerateArgs {
     pub async fn run(self) -> Result<OperationOutput> {
         let Self { output, curve } = self;
         let GeneratedApiKey {
-            id: _,
+            id,
             public_key,
             path,
         } = generate(output, curve).await?;
-        Ok(OperationOutput::result(
-            "api-key.generate",
-            json!({"publicKey": public_key, "curve": curve, "path": path}),
-        ))
+        let mut record = json!({"publicKey": public_key, "curve": curve, "path": path});
+        id.insert_key_id(&mut record);
+        Ok(OperationOutput::result("api-key.generate", record))
     }
 }
 
@@ -56,7 +55,7 @@ pub(crate) async fn generate(
     curve: KeyAlgorithm,
 ) -> Result<GeneratedApiKey> {
     let key = TurnkeyApiKey::generate(curve.algorithm());
-    let id = ApiKeyId::from(&key);
+    let id = ApiKeyId::try_from(&key)?;
     let path = match output {
         Some(path) => path,
         None => managed_path(&id).await?,
@@ -80,12 +79,14 @@ pub(crate) struct ImportedApiKey {
 
 pub(crate) async fn import(key: &TurnkeyApiKey) -> Result<ImportedApiKey> {
     let curve = KeyAlgorithm::of(key)?;
-    let id = ApiKeyId::from(key);
+    let id = ApiKeyId::try_from(key)?;
     let path = managed_path(&id).await?;
     let encoded = encode(key, curve, hex::encode(key.public_key()))?;
     let created = match secure_create(&path, &encoded).await {
         Ok(()) => true,
-        Err(SecureCreateError::Exists) if ApiKeyId::from(&read_key(&path).await?) == id => false,
+        Err(SecureCreateError::Exists) if ApiKeyId::try_from(&read_key(&path).await?)? == id => {
+            false
+        }
         Err(error) => {
             return Err(error).with_context(|| format!("create {}", path.display()));
         }
@@ -173,7 +174,7 @@ mod tests {
 
         let key = read_key(&path).await.unwrap();
         assert!(matches!(key, TurnkeyApiKey::MlDsa44(_)));
-        assert_eq!(ApiKeyId::from(&key), id);
+        assert_eq!(ApiKeyId::try_from(&key).unwrap(), id);
         assert_eq!(id.to_string().len(), 64);
     }
 

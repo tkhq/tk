@@ -7,8 +7,8 @@
 # key with Turnkey.
 tk profile create --profile-name admin --organization-id ORG_UUID
 
-# Create one with a post-quantum ML-DSA-44 credential instead; register the
-# publicKey from the credential file the record names.
+# Create one with a post-quantum ML-DSA-44 credential instead. Register the
+# printed publicKey; keyId is the SHA-256 of that key.
 tk profile create --profile-name admin --organization-id ORG_UUID --curve ml-dsa-44
 
 # Verify the credential with Turnkey and select the profile.
@@ -43,10 +43,10 @@ given file there and never modifies or deletes it. `profile set` and `profile
 delete` remove the stored credential they replace unless another profile uses
 it, so keep the original file to switch back. A credential file's `curve`
 is `p256` or `ml-dsa-44`; the API spellings `API_KEY_CURVE_P256` and
-`API_KEY_CURVE_ML_DSA_44` are also accepted. An ML-DSA-44 credential is stored,
-and shown by `profile create` and `auth status`, by its key ID, the SHA-256 of
-its public key; `api-key generate` prints the full 2,624-character public key
-to register.
+`API_KEY_CURVE_ML_DSA_44` are also accepted. `publicKey` in command records is
+the key to register: a compressed P256 key, or the full 2,624-character
+ML-DSA-44 public key. `keyId` is that key's SHA-256 and is omitted for P256.
+The credential file stores the same value as `public_key`.
 
 ## CI
 
@@ -61,7 +61,8 @@ tk whoami
 ```
 
 The curve is read from the public key's length: a 66-character compressed
-P256 key or a 2,624-character ML-DSA-44 key. `--profile` or `TK_PROFILE` wins
+P256 key, a 130-character uncompressed P256 key, or a 2,624-character
+ML-DSA-44 key. `--profile` or `TK_PROFILE` wins
 over the environment bundle, which wins over the active profile. Credential
 secrets are never accepted as arguments.
 
