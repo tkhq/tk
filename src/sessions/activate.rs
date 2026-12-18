@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use serde_json::json;
 
-use super::{pending::PendingSession, public_key::CompressedPublicKey};
+use super::{pending::PendingSession, public_key::ApiKeyId};
 use crate::{
     auth::{
         Profile, build_turnkey_client, read_key, remove_generated_key, saved_profile,
@@ -36,7 +36,7 @@ pub(super) async fn run(name: ProfileName) -> Result<OperationOutput> {
     } = pending;
 
     let key = read_key(&key_file).await?;
-    let public_key = CompressedPublicKey::from(&key);
+    let public_key = ApiKeyId::from(&key);
     let client = build_turnkey_client(key, &api_base_url)?;
     let identity = whoami(&client, organization_id)
         .await
@@ -50,7 +50,7 @@ pub(super) async fn run(name: ProfileName) -> Result<OperationOutput> {
     let previous_public_key = read_key(&previous)
         .await
         .ok()
-        .map(|key| CompressedPublicKey::from(&key));
+        .map(|key| ApiKeyId::from(&key));
     let previous_removed = remove_generated_key(&previous).await;
     PendingSession::remove(&state, &name).await?;
 

@@ -370,3 +370,62 @@ fn revoking_agent_keys_credential_deny_blocks_tagged_revoker() {
             .args(delete_key(&target_id, &target_key)),
     );
 }
+
+#[test]
+#[ignore]
+fn an_ml_dsa_44_credential_authenticates_its_user() {
+    let run = Run::new();
+    let (user_id, _) = run.create_user("ml-dsa-44");
+
+    let key_path = run.home().join("ml-dsa-44.json");
+    let generated = run.generate_key_on_curve(&key_path, "ml-dsa-44");
+    assert_eq!(generated["data"]["curve"], "ml-dsa-44");
+    let public_key = generated["data"]["publicKey"].as_str().unwrap().to_string();
+    assert_eq!(public_key.len(), 2624);
+
+    run.submit(
+        run.admin().args([
+            "api-key",
+            "register",
+            "--input-json",
+            &json!({
+                "userId": user_id,
+                "apiKeys": [{
+                    "apiKeyName": run.name("ml-dsa-44"),
+                    "publicKey": public_key,
+                    "curveType": "API_KEY_CURVE_ML_DSA_44",
+                }],
+            })
+            .to_string(),
+        ]),
+        "api-key.register",
+    );
+
+    let profile = run.name("ml-dsa-44");
+    let created = run.ok(run
+        .cli()
+        .args([
+            "profile",
+            "create",
+            "--profile-name",
+            &profile,
+            "--organization-id",
+            run.org(),
+            "--api-key-file",
+        ])
+        .arg(&key_path));
+    let key_id = created["data"]["publicKey"].as_str().unwrap();
+    assert_eq!(key_id.len(), 64, "{created}");
+
+    let whoami = run.ok(run.cli().args(["--profile", &profile, "whoami"]));
+    assert_eq!(whoami["data"]["userId"], user_id);
+    let listed = run.ok(run.admin().args(["api-key", "list", "--user-id", &user_id]));
+    assert!(
+        listed["data"]["apiKeys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|key| key["credential"]["publicKey"] == key_id),
+        "{listed}"
+    );
+}

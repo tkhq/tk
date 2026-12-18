@@ -33,7 +33,7 @@ use crate::{
     operations::{OperationOutput, observed, query_activity, submit_activity},
     path_segment::{PathSegment, child, json_file},
     secrets::input::UniqueKeyValues,
-    sessions::public_key::CompressedPublicKey,
+    sessions::public_key::ApiKeyId,
 };
 
 const NEXT_STEP: &str = "After approval, run the same export command again.";
@@ -384,7 +384,7 @@ impl PathSegment for PendingStem<'_> {}
 pub(crate) struct Binding {
     organization_id: Uuid,
     api_base_url: String,
-    api_public_key: CompressedPublicKey,
+    api_public_key: ApiKeyId,
 }
 
 impl Binding {
@@ -392,7 +392,7 @@ impl Binding {
         Self {
             organization_id: auth.org_id,
             api_base_url: auth.api_base_url.as_str().trim_end_matches('/').to_owned(),
-            api_public_key: CompressedPublicKey::from(&auth.stamper),
+            api_public_key: ApiKeyId::from(&auth.stamper),
         }
     }
 
@@ -423,7 +423,7 @@ struct PendingExportFile {
     version: u32,
     organization_id: Uuid,
     api_base_url: String,
-    api_public_key: CompressedPublicKey,
+    api_public_key: ApiKeyId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     secret_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

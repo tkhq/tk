@@ -10,7 +10,7 @@ use turnkey_client::generated::{
 
 use super::{
     duration::{ExpiresIn, human_seconds},
-    public_key::CompressedPublicKey,
+    public_key::ApiKeyId,
 };
 use crate::{
     auth::{Profile, build_turnkey_client, read_key, saved_profile, whoami},
@@ -40,7 +40,7 @@ pub(super) async fn run(args: StatusArgs) -> Result<OperationOutput> {
         api_key_file,
     } = saved_profile(&name).await?;
     let key = read_key(&api_key_file).await?;
-    let public_key = CompressedPublicKey::from(&key);
+    let public_key = ApiKeyId::from(&key);
     let client = build_turnkey_client(key, &api_base_url)?;
     let identity = whoami(&client, organization_id).await?;
     let listed = client

@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     auth::{CredentialSource, SelectedIdentity},
     profile_name::ProfileName,
-    sessions::public_key::CompressedPublicKey,
+    sessions::public_key::ApiKeyId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -91,7 +91,7 @@ pub struct MissingCredentialFile {
 )]
 pub struct CredentialRejected {
     pub organization_id: Uuid,
-    pub public_key: CompressedPublicKey,
+    pub public_key: ApiKeyId,
     pub credential: CredentialSource,
 }
 
@@ -130,7 +130,7 @@ pub struct PendingApprovals {
 )]
 pub struct SessionExpiring {
     pub profile: ProfileName,
-    pub public_key: CompressedPublicKey,
+    pub public_key: ApiKeyId,
     pub expires_at_unix_ms: u64,
     pub seconds_left: u64,
     pub warn_before_seconds: u64,

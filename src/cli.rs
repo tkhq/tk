@@ -271,7 +271,8 @@ fn with_next_step(error: Error) -> Error {
             CredentialSource::Environment => "run the command again".to_owned(),
         };
         format!(
-            "if organization {organization_id} is correct, register public key {public_key} (API_KEY_CURVE_P256) on a user there, then {then}"
+            "if organization {organization_id} is correct, register {} on a user there, then {then}",
+            public_key.registration()
         )
     } else {
         return error;

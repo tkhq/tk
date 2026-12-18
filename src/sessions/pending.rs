@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{from_slice, to_vec};
 use tokio::fs;
 
-use super::public_key::CompressedPublicKey;
+use super::public_key::ApiKeyId;
 use crate::{
     auth::{secure_create, secure_create_dir_all},
     errors::{InvalidInput, Malformed},
@@ -23,7 +23,7 @@ use crate::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PendingSession {
     pub(crate) version: u32,
-    pub(crate) public_key: CompressedPublicKey,
+    pub(crate) public_key: ApiKeyId,
     pub(crate) key_file: PathBuf,
 }
 

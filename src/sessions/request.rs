@@ -9,8 +9,8 @@ use turnkey_client::generated::GetWhoamiResponse;
 use super::pending::PendingSession;
 use crate::{
     auth::{
-        Profile, SecureCreateError, build_turnkey_client, read_key, remove_generated_key,
-        saved_profile, state_dir, whoami,
+        KeyAlgorithm, Profile, SecureCreateError, build_turnkey_client, read_key,
+        remove_generated_key, saved_profile, state_dir, whoami,
     },
     errors::{InvalidInput, is_unauthorized},
     keygen::{GeneratedApiKey, generate},
@@ -38,12 +38,13 @@ pub(super) async fn run(name: ProfileName, replace: bool) -> Result<OperationOut
     }
 
     let GeneratedApiKey {
-        public_key,
+        id,
+        public_key: _,
         path: key_file,
-    } = generate(None).await?;
+    } = generate(None, KeyAlgorithm::P256).await?;
     let pending = PendingSession {
         version: 1,
-        public_key,
+        public_key: id,
         key_file,
     };
     if let Err(error) = pending.create(&state, &name).await {
