@@ -689,7 +689,8 @@ mod tests {
         }
         let auth = ResolvedAuth::for_tests(ORG, &server.uri(), TurnkeyP256ApiKey::generate());
         let org_id = auth.org_id;
-        let client = build_turnkey_client(auth.stamper, &auth.api_base_url).unwrap();
+        let client =
+            build_turnkey_client(auth.credential.into_stamper(), &auth.api_base_url).unwrap();
         let public_key = Ed25519PublicKey::from_bytes([1; 32]);
         let entry = SshKeyEntry {
             organization_id: org_id,

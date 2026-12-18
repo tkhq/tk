@@ -184,7 +184,7 @@ pub(crate) async fn import(auth: ResolvedAuth, target: ImportTarget) -> Result<O
         ),
     };
     let org_id = auth.org_id.to_string();
-    let binding = Binding::of(&auth)?;
+    let binding = Binding::of(&auth);
     let path = json_file(&binding.pending_dir(&state_dir()?), &PendingStem(&target));
     let whoami = GetWhoamiRequest {
         organization_id: org_id.clone(),

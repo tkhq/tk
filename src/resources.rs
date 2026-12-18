@@ -23,7 +23,10 @@ use crate::{
     auth::{ResolvedAuth, build_turnkey_client},
     errors::{ActivityError, ActivityErrorKind, InvalidInput, Malformed, MissingResource},
     operations::{OperationOutput, query as query_api, submit_activity, unix_now},
-    sessions::{duration::ExpiresIn, public_key::CompressedPublicKey},
+    sessions::{
+        duration::ExpiresIn,
+        public_key::{CompressedPublicKey, RegisterablePublicKey},
+    },
 };
 
 #[derive(Debug, Subcommand)]
@@ -243,9 +246,9 @@ pub struct CreateUserArgs {
     /// Tag name to attach, resolved against the organization's tags.
     #[arg(long = "tag-name", requires = "user_name")]
     tag_names: Vec<String>,
-    /// Compressed P256 public key (hex) to register as the user's API key.
+    /// Public key to register as the user's API key: compressed P256 hex, or an ML-DSA-44 public key.
     #[arg(long, requires = "user_name")]
-    public_key: Option<CompressedPublicKey>,
+    public_key: Option<RegisterablePublicKey>,
     /// Lifetime of that API key, for example 7d; omit for a key that never expires.
     #[arg(long, requires = "public_key")]
     expires_in: Option<ExpiresIn>,
@@ -481,8 +484,8 @@ impl UserCommand {
                     .into_iter()
                     .chain(public_key.map(|public_key| intent::ApiKeyParamsV2 {
                         api_key_name: format!("{user_name}-key"),
+                        curve_type: public_key.curve_type(),
                         public_key: public_key.to_string(),
-                        curve_type: common::ApiKeyCurve::P256,
                         expiration_seconds:
                             expires_in.map(|expires_in| expires_in.seconds().to_string()),
                     }))
@@ -813,7 +816,7 @@ fn resolve_tag_name(tags: &[Tag], name: String) -> Result<&str> {
 impl Query {
     async fn run(self, auth: ResolvedAuth) -> Result<OperationOutput> {
         let organization_id = auth.org_id.to_string();
-        let client = build_turnkey_client(auth.stamper, &auth.api_base_url)?;
+        let client = build_turnkey_client(auth.credential.into_stamper(), &auth.api_base_url)?;
         let (command, data) = match self {
             Self::Users { tag } => {
                 let tag_id = match tag {

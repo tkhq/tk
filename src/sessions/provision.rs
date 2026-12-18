@@ -7,10 +7,7 @@ use clap::Args;
 use serde_json::json;
 use turnkey_client::generated::{
     external::data::v1::{ApiKey, Timestamp},
-    immutable::{
-        activity::v1::{ApiKeyParamsV2, CreateApiKeysIntentV2},
-        common::v1::ApiKeyCurve,
-    },
+    immutable::activity::v1::{ApiKeyParamsV2, CreateApiKeysIntentV2},
     services::coordinator::public::v1::{GetApiKeysRequest, GetApiKeysResponse},
 };
 use uuid::Uuid;
@@ -77,7 +74,7 @@ pub(super) async fn run(auth: ResolvedAuth, args: ProvisionArgs) -> Result<Opera
             "userId": user_id,
             "expiresIn": expiration_seconds.map(human_seconds),
             "expirationSeconds": expiration_seconds.map(|seconds| seconds.to_string()),
-            "publicKey": public_key.as_str(),
+            "publicKey": public_key.to_string(),
             "apiKeyId": api_key_id,
             "apiKeyName": api_key_name,
             "createdAt": created_at.map(|Timestamp { seconds, nanos: _ }| seconds),
@@ -100,10 +97,7 @@ pub(super) async fn run(auth: ResolvedAuth, args: ProvisionArgs) -> Result<Opera
             api_keys: vec![ApiKeyParamsV2 {
                 api_key_name: api_key_name.clone(),
                 public_key: public_key.to_string(),
-                curve_type: match &public_key {
-                    RegisterablePublicKey::P256(_) => ApiKeyCurve::P256,
-                    RegisterablePublicKey::MlDsa44(_) => ApiKeyCurve::MlDsa44,
-                },
+                curve_type: public_key.curve_type(),
                 expiration_seconds: Some(expires_in.seconds().to_string()),
             }],
             user_id: user_id.to_string(),
@@ -134,7 +128,7 @@ pub(super) async fn run(auth: ResolvedAuth, args: ProvisionArgs) -> Result<Opera
         "userId": user_id,
         "expiresIn": expires_in.to_string(),
         "expirationSeconds": expires_in.seconds().to_string(),
-        "publicKey": public_key.as_str(),
+        "publicKey": public_key.to_string(),
         "apiKeyName": api_key_name,
         "apiKeyId": api_key_id,
         "activity": {

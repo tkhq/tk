@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     auth::{CredentialSource, SelectedIdentity},
     profile_name::ProfileName,
-    sessions::public_key::ApiKeyId,
+    sessions::public_key::RegisterablePublicKey,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -87,11 +87,12 @@ pub struct MissingCredentialFile {
 
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "organization {organization_id} rejected public key {public_key}: the key is not registered on a user there, or it expired or was deleted"
+    "organization {organization_id} rejected public key {}: the key is not registered on a user there, or it expired or was deleted",
+    .public_key.to_id()
 )]
 pub struct CredentialRejected {
     pub organization_id: Uuid,
-    pub public_key: ApiKeyId,
+    pub public_key: RegisterablePublicKey,
     pub credential: CredentialSource,
 }
 
@@ -130,7 +131,7 @@ pub struct PendingApprovals {
 )]
 pub struct SessionExpiring {
     pub profile: ProfileName,
-    pub public_key: ApiKeyId,
+    pub public_key: RegisterablePublicKey,
     pub expires_at_unix_ms: u64,
     pub seconds_left: u64,
     pub warn_before_seconds: u64,
@@ -204,7 +205,7 @@ pub fn error_details(error: &anyhow::Error) -> Option<Value> {
     if let Some(expiring) = error.downcast_ref::<SessionExpiring>() {
         let mut details = json!({
             "profile": expiring.profile,
-            "publicKey": expiring.public_key.record_public_key(),
+            "publicKey": expiring.public_key.to_string(),
             "expiresAt": expiring.expires_at_unix_ms.to_string(),
             "secondsLeft": expiring.seconds_left,
             "warnBeforeSeconds": expiring.warn_before_seconds,
@@ -239,9 +240,9 @@ pub fn error_details(error: &anyhow::Error) -> Option<Value> {
     }) = error.downcast_ref()
     {
         details.insert("organizationId".into(), organization_id.to_string().into());
-        details.insert("publicKey".into(), public_key.record_public_key().into());
+        details.insert("publicKey".into(), public_key.to_string().into());
         if let Some(key_id) = public_key.key_id() {
-            details.insert("keyId".into(), key_id.into());
+            details.insert("keyId".into(), key_id.to_string().into());
         }
         match credential {
             CredentialSource::Profile(name) => {
