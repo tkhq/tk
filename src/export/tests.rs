@@ -21,7 +21,7 @@ struct Fixture {
 fn fixture(server: &MockServer, target: fn(Uuid) -> ExportTarget) -> Fixture {
     let dir = TempDir::new().unwrap();
     let auth = ResolvedAuth::for_tests(ORG, &server.uri(), TurnkeyP256ApiKey::generate());
-    let binding = Binding::of(&auth).unwrap();
+    let binding = Binding::of(&auth);
     let pending_dir = binding.pending_dir(dir.path());
     let id = Uuid::new_v4();
     let target = target(id);

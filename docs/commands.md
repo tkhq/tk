@@ -400,7 +400,7 @@ tk user create [OPTIONS] <--input-json <INPUT_JSON>|--input-file <INPUT_FILE>|--
 | `--email <EMAIL>` |  | Email of the user |
 | `--tag <TAGS> (repeatable)` |  | Tag ID to attach |
 | `--tag-name <TAG_NAMES> (repeatable)` |  | Tag name to attach, resolved against the organization's tags |
-| `--public-key <PUBLIC_KEY>` |  | Compressed P256 public key (hex) to register as the user's API key |
+| `--public-key <PUBLIC_KEY>` |  | Public key to register as the user's API key: compressed P256 hex, or an ML-DSA-44 public key |
 | `--expires-in <EXPIRES_IN>` |  | Lifetime of that API key, for example 7d; omit for a key that never expires |
 | `--anchor-key` |  | Also register a never-expiring anchor key whose private half is generated here and discarded |
 

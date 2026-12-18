@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use serde_json::json;
 
-use super::{pending::PendingSession, public_key::ApiKeyId};
+use super::pending::PendingSession;
 use crate::{
     auth::{
         Profile, build_turnkey_client, read_key, remove_generated_key, saved_profile,
@@ -35,27 +35,27 @@ pub(super) async fn run(name: ProfileName) -> Result<OperationOutput> {
         ..
     } = pending;
 
-    let key = read_key(&key_file).await?;
-    let public_key = ApiKeyId::try_from(&key)?;
-    let client = build_turnkey_client(key, &api_base_url)?;
-    let identity = whoami(&client, organization_id).await.with_context(|| {
-        let registered = public_key.record_public_key();
-        format!(
-            "pending credential {registered} is not registered yet; have the provisioner run tk session provision --public-key {registered}, or approve its activity, then retry"
-        )
-    })?;
+    let (stamper, public_key) = read_key(&key_file).await?.into_parts();
+    let client = build_turnkey_client(stamper, &api_base_url)?;
+    let identity = whoami(&client, organization_id)
+        .await
+        .with_context(|| {
+            format!(
+                "pending credential {public_key} is not registered yet; have the provisioner run tk session provision --public-key {public_key}, or approve its activity, then retry"
+            )
+        })?;
 
     let previous = set_profile_key(&name, key_file.clone()).await?;
     let previous_public_key = read_key(&previous)
         .await
         .ok()
-        .map(|key| hex::encode(key.public_key()));
+        .map(|credential| credential.public_key().to_string());
     let previous_removed = remove_generated_key(&previous).await;
     PendingSession::remove(&state, &name).await?;
 
     let mut record = json!({
         "profile": name,
-        "publicKey": public_key.record_public_key(),
+        "publicKey": public_key.to_string(),
         "keyFile": key_file,
         "previousPublicKey": previous_public_key,
         "previousKeyFile": previous,

@@ -10,8 +10,8 @@ use turnkey_client::generated::GetWhoamiResponse;
 use super::pending::PendingSession;
 use crate::{
     auth::{
-        KeyAlgorithm, Profile, SecureCreateError, build_turnkey_client, read_key,
-        remove_generated_key, saved_profile, state_dir, whoami,
+        Profile, SecureCreateError, build_turnkey_client, read_key, remove_generated_key,
+        saved_profile, state_dir, whoami,
     },
     errors::{InvalidInput, is_unauthorized},
     keygen::{GeneratedApiKey, generate},
@@ -24,8 +24,8 @@ const COMMAND: &str = "session.request";
 pub(super) async fn run(name: ProfileName, replace: bool) -> Result<OperationOutput> {
     let profile = saved_profile(&name).await?;
     let current = read_key(&profile.api_key_file).await?;
-    let curve = KeyAlgorithm::of(&current)?;
-    let user_id = current_user_id(&profile, current).await?;
+    let curve = current.public_key().curve();
+    let user_id = current_user_id(&profile, current.into_stamper()).await?;
     let state = state_dir()?;
 
     if let Some(pending) = PendingSession::load(&state, &name).await? {
@@ -41,13 +41,12 @@ pub(super) async fn run(name: ProfileName, replace: bool) -> Result<OperationOut
     }
 
     let GeneratedApiKey {
-        id,
         public_key,
         path: key_file,
     } = generate(None, curve).await?;
     let pending = PendingSession {
         version: 1,
-        public_key: id,
+        public_key: public_key.to_id(),
         key_file,
     };
     if let Err(error) = pending.create(&state, &name).await {
@@ -64,7 +63,7 @@ pub(super) async fn run(name: ProfileName, replace: bool) -> Result<OperationOut
     let organization_id = profile.organization_id;
     let PendingSession {
         version: _,
-        public_key: id,
+        public_key: _,
         key_file,
     } = pending;
     let user_hint = user_id.as_deref().unwrap_or("<USER_ID>");
@@ -72,14 +71,14 @@ pub(super) async fn run(name: ProfileName, replace: bool) -> Result<OperationOut
         "profile": name,
         "organizationId": organization_id,
         "userId": user_id,
-        "publicKey": public_key,
+        "publicKey": public_key.to_string(),
         "curve": curve,
         "keyFile": key_file,
         "nextStep": format!(
             "give the public key and user id to the provisioner: tk session provision --user-id {user_hint} --public-key {public_key} --expires-in 7d; then run tk session activate --profile-name {name} here"
         ),
     });
-    id.insert_key_id(&mut record);
+    public_key.insert_key_id(&mut record);
     Ok(OperationOutput::result(COMMAND, record))
 }
 

@@ -4,17 +4,16 @@ use anyhow::{Context, Result};
 use clap::Args;
 use serde_json::json;
 use tokio::fs;
-use turnkey_api_key_stamper::TurnkeyApiKey;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     auth::{
-        KeyAlgorithm, SecureCreateError, StoredApiKey, read_key, secure_create,
+        Credential, KeyAlgorithm, SecureCreateError, StoredApiKey, read_key, secure_create,
         secure_create_dir_all, state_dir,
     },
     operations::OperationOutput,
     path_segment::json_file,
-    sessions::public_key::ApiKeyId,
+    sessions::public_key::{ApiKeyId, RegisterablePublicKey},
 };
 
 #[derive(Debug, Args)]
@@ -33,20 +32,15 @@ pub struct GenerateArgs {
 impl GenerateArgs {
     pub async fn run(self) -> Result<OperationOutput> {
         let Self { output, curve } = self;
-        let GeneratedApiKey {
-            id,
-            public_key,
-            path,
-        } = generate(output, curve).await?;
-        let mut record = json!({"publicKey": public_key, "curve": curve, "path": path});
-        id.insert_key_id(&mut record);
+        let GeneratedApiKey { public_key, path } = generate(output, curve).await?;
+        let mut record = json!({"publicKey": public_key.to_string(), "curve": curve, "path": path});
+        public_key.insert_key_id(&mut record);
         Ok(OperationOutput::result("api-key.generate", record))
     }
 }
 
 pub(crate) struct GeneratedApiKey {
-    pub(crate) id: ApiKeyId,
-    pub(crate) public_key: String,
+    pub(crate) public_key: RegisterablePublicKey,
     pub(crate) path: PathBuf,
 }
 
@@ -54,44 +48,43 @@ pub(crate) async fn generate(
     output: Option<PathBuf>,
     curve: KeyAlgorithm,
 ) -> Result<GeneratedApiKey> {
-    let key = TurnkeyApiKey::generate(curve.algorithm());
-    let id = ApiKeyId::try_from(&key)?;
+    let credential = Credential::generate(curve);
     let path = match output {
         Some(path) => path,
-        None => managed_path(&id).await?,
+        None => managed_path(&credential.public_key().to_id()).await?,
     };
-    let public_key = hex::encode(key.public_key());
-    secure_create(&path, &encode(&key, curve, public_key.clone())?)
+    secure_create(&path, &encode(&credential)?)
         .await
         .with_context(|| format!("create {}", path.display()))?;
-    Ok(GeneratedApiKey {
-        id,
-        public_key,
-        path,
-    })
+    let (_, public_key) = credential.into_parts();
+    Ok(GeneratedApiKey { public_key, path })
 }
 
 pub(crate) struct ImportedApiKey {
-    pub(crate) id: ApiKeyId,
+    pub(crate) public_key: RegisterablePublicKey,
     pub(crate) path: PathBuf,
     pub(crate) created: bool,
 }
 
-pub(crate) async fn import(key: &TurnkeyApiKey) -> Result<ImportedApiKey> {
-    let curve = KeyAlgorithm::of(key)?;
-    let id = ApiKeyId::try_from(key)?;
-    let path = managed_path(&id).await?;
-    let encoded = encode(key, curve, hex::encode(key.public_key()))?;
-    let created = match secure_create(&path, &encoded).await {
+pub(crate) async fn import(credential: Credential) -> Result<ImportedApiKey> {
+    let path = managed_path(&credential.public_key().to_id()).await?;
+    let created = match secure_create(&path, &encode(&credential)?).await {
         Ok(()) => true,
-        Err(SecureCreateError::Exists) if ApiKeyId::try_from(&read_key(&path).await?)? == id => {
+        Err(SecureCreateError::Exists)
+            if read_key(&path).await?.public_key() == credential.public_key() =>
+        {
             false
         }
         Err(error) => {
             return Err(error).with_context(|| format!("create {}", path.display()));
         }
     };
-    Ok(ImportedApiKey { id, path, created })
+    let (_, public_key) = credential.into_parts();
+    Ok(ImportedApiKey {
+        public_key,
+        path,
+        created,
+    })
 }
 
 async fn managed_path(id: &ApiKeyId) -> Result<PathBuf> {
@@ -103,15 +96,12 @@ async fn managed_path(id: &ApiKeyId) -> Result<PathBuf> {
     Ok(json_file(&dir, id))
 }
 
-fn encode(
-    key: &TurnkeyApiKey,
-    curve: KeyAlgorithm,
-    public_key: String,
-) -> Result<Zeroizing<Vec<u8>>> {
+fn encode(credential: &Credential) -> Result<Zeroizing<Vec<u8>>> {
+    let public_key = credential.public_key();
     let mut stored = StoredApiKey {
-        public_key,
-        private_key: hex::encode(key.private_key()),
-        curve,
+        public_key: public_key.to_string(),
+        private_key: hex::encode(credential.stamper().private_key()),
+        curve: public_key.curve(),
     };
     let encoded = serde_json::to_vec(&stored);
     stored.private_key.zeroize();
@@ -123,6 +113,8 @@ mod tests {
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
+
+    use turnkey_api_key_stamper::{TurnkeyApiKey, TurnkeyP256ApiKey};
 
     use super::*;
 
@@ -138,12 +130,7 @@ mod tests {
         .await
         .unwrap();
         let stored: StoredApiKey = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        TurnkeyApiKey::from_strings(
-            KeyAlgorithm::P256.algorithm(),
-            &stored.private_key,
-            Some(&stored.public_key),
-        )
-        .unwrap();
+        TurnkeyP256ApiKey::from_strings(&stored.private_key, Some(&stored.public_key)).unwrap();
         let result = serde_json::to_value(output).unwrap();
         assert_eq!(result["data"]["publicKey"], stored.public_key);
         assert!(!result.to_string().contains(&stored.private_key));
@@ -162,20 +149,17 @@ mod tests {
     async fn an_ml_dsa_44_credential_round_trips_through_its_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("key.json");
-        let GeneratedApiKey {
-            id,
-            public_key,
-            path,
-        } = generate(Some(path), KeyAlgorithm::MlDsa44).await.unwrap();
+        let GeneratedApiKey { public_key, path } =
+            generate(Some(path), KeyAlgorithm::MlDsa44).await.unwrap();
         let stored: StoredApiKey = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(stored.curve, KeyAlgorithm::MlDsa44);
-        assert_eq!(stored.public_key, public_key);
-        assert_eq!(public_key.len(), 2624);
+        assert_eq!(stored.public_key, public_key.to_string());
+        assert_eq!(stored.public_key.len(), 2624);
 
-        let key = read_key(&path).await.unwrap();
-        assert!(matches!(key, TurnkeyApiKey::MlDsa44(_)));
-        assert_eq!(ApiKeyId::try_from(&key).unwrap(), id);
-        assert_eq!(id.to_string().len(), 64);
+        let credential = read_key(&path).await.unwrap();
+        assert!(matches!(credential.stamper(), TurnkeyApiKey::MlDsa44(_)));
+        assert_eq!(*credential.public_key(), public_key);
+        assert_eq!(public_key.to_id().to_string().len(), 64);
     }
 
     #[tokio::test]
