@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     auth::{CredentialSource, SelectedIdentity},
     profile_name::ProfileName,
-    sessions::public_key::CompressedPublicKey,
+    sessions::public_key::ApiKeyId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -91,7 +91,7 @@ pub struct MissingCredentialFile {
 )]
 pub struct CredentialRejected {
     pub organization_id: Uuid,
-    pub public_key: CompressedPublicKey,
+    pub public_key: ApiKeyId,
     pub credential: CredentialSource,
 }
 
@@ -130,7 +130,7 @@ pub struct PendingApprovals {
 )]
 pub struct SessionExpiring {
     pub profile: ProfileName,
-    pub public_key: CompressedPublicKey,
+    pub public_key: ApiKeyId,
     pub expires_at_unix_ms: u64,
     pub seconds_left: u64,
     pub warn_before_seconds: u64,
@@ -202,13 +202,15 @@ pub fn error_details(error: &anyhow::Error) -> Option<Value> {
         return Some(json!({"pending": pending.pending}));
     }
     if let Some(expiring) = error.downcast_ref::<SessionExpiring>() {
-        return Some(json!({
+        let mut details = json!({
             "profile": expiring.profile,
-            "publicKey": expiring.public_key,
+            "publicKey": expiring.public_key.record_public_key(),
             "expiresAt": expiring.expires_at_unix_ms.to_string(),
             "secondsLeft": expiring.seconds_left,
             "warnBeforeSeconds": expiring.warn_before_seconds,
-        }));
+        });
+        expiring.public_key.insert_key_id(&mut details);
+        return Some(details);
     }
     if let Some(activity) = error
         .downcast_ref::<ActivityError>()
@@ -237,7 +239,10 @@ pub fn error_details(error: &anyhow::Error) -> Option<Value> {
     }) = error.downcast_ref()
     {
         details.insert("organizationId".into(), organization_id.to_string().into());
-        details.insert("publicKey".into(), public_key.to_string().into());
+        details.insert("publicKey".into(), public_key.record_public_key().into());
+        if let Some(key_id) = public_key.key_id() {
+            details.insert("keyId".into(), key_id.into());
+        }
         match credential {
             CredentialSource::Profile(name) => {
                 details.insert("profile".into(), name.as_str().into());

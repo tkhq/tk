@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, Error, Result, bail};
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use reqwest::{
     Client, ClientBuilder, Url,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -24,7 +24,9 @@ use tokio::{
     io::AsyncWriteExt,
 };
 use tracing::debug;
+#[cfg(test)]
 use turnkey_api_key_stamper::TurnkeyP256ApiKey;
+use turnkey_api_key_stamper::{ApiKeyAlgorithm, TurnkeyApiKey};
 use turnkey_client::{
     TurnkeyClient,
     generated::{GetWhoamiRequest, GetWhoamiResponse},
@@ -41,7 +43,9 @@ use crate::{
     keygen::{GeneratedApiKey, ImportedApiKey, generate, import},
     operations::OperationOutput,
     profile_name::ProfileName,
-    sessions::public_key::CompressedPublicKey,
+    sessions::public_key::{
+        ApiKeyId, ML_DSA_44_PUBLIC_HEX_LEN, P256_COMPRESSED_HEX_LEN, P256_UNCOMPRESSED_HEX_LEN,
+    },
     ssh::registry::{
         SelectError as SshSelectError, SshKeyEntry, SshKeyName, SshKeyTable, StoredSshKey,
     },
@@ -141,7 +145,7 @@ pub enum SavedProfileCommand {
         /// Saved profile to update.
         #[arg(long = "profile-name")]
         name: ProfileName,
-        /// Existing P256 credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ and use from now on.
+        /// Existing credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ and use from now on.
         ///
         /// The stored copy of the replaced credential is deleted unless another profile uses it; the original file is never touched.
         #[arg(long)]
@@ -154,23 +158,71 @@ pub struct CreateArgs {
     /// Name for the new profile.
     #[arg(long = "profile-name", default_value = DEFAULT_PROFILE_NAME)]
     name: ProfileName,
-    /// Existing P256 credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ instead of generating one.
+    /// Existing credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ instead of generating one.
     #[arg(long)]
     api_key_file: Option<PathBuf>,
+    /// Curve of the generated credential.
+    #[arg(long, value_enum, default_value_t, conflicts_with = "api_key_file")]
+    curve: KeyAlgorithm,
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct StoredApiKey {
     pub public_key: String,
     pub private_key: String,
-    pub curve: KeyCurve,
+    pub curve: KeyAlgorithm,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
-pub enum KeyCurve {
+pub enum KeyAlgorithm {
+    /// NIST P-256 ECDSA.
+    #[default]
     #[serde(alias = "API_KEY_CURVE_P256")]
     P256,
+    /// Post-quantum ML-DSA-44.
+    #[serde(rename = "ml-dsa-44", alias = "API_KEY_CURVE_ML_DSA_44")]
+    #[value(name = "ml-dsa-44")]
+    MlDsa44,
+}
+
+impl KeyAlgorithm {
+    pub(crate) fn algorithm(self) -> ApiKeyAlgorithm {
+        match self {
+            Self::P256 => ApiKeyAlgorithm::P256,
+            Self::MlDsa44 => ApiKeyAlgorithm::MlDsa44,
+        }
+    }
+
+    pub(crate) fn of(key: &TurnkeyApiKey) -> Result<Self> {
+        match key.algorithm() {
+            ApiKeyAlgorithm::P256 => Ok(Self::P256),
+            ApiKeyAlgorithm::MlDsa44 => Ok(Self::MlDsa44),
+            other => {
+                Err(InvalidInput(format!("{} API keys are not supported", other.api_name())).into())
+            }
+        }
+    }
+
+    fn of_public_key(public: &str) -> Result<Self> {
+        match public.len() {
+            P256_COMPRESSED_HEX_LEN | P256_UNCOMPRESSED_HEX_LEN => Ok(Self::P256),
+            ML_DSA_44_PUBLIC_HEX_LEN => Ok(Self::MlDsa44),
+            _ => Err(InvalidInput(
+                "public credential must be a compressed or uncompressed P256 public key, or an ML-DSA-44 public key".into(),
+            )
+            .into()),
+        }
+    }
+}
+
+impl Display for KeyAlgorithm {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::P256 => "P256",
+            Self::MlDsa44 => "ML-DSA-44",
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -310,7 +362,7 @@ impl ApiBaseUrl {
 pub struct ResolvedAuth {
     pub org_id: Uuid,
     pub api_base_url: ApiBaseUrl,
-    pub stamper: TurnkeyP256ApiKey,
+    pub stamper: TurnkeyApiKey,
     pub source: CredentialSource,
     pub http: OnceLock<Client>,
 }
@@ -334,7 +386,7 @@ impl ResolvedAuth {
             org_id: Uuid::parse_str(org_id).expect("test organization ID is a UUID"),
             api_base_url: ApiBaseUrl::try_from(api_base_url.to_owned())
                 .expect("test API base URL is a valid HTTP(S) URL"),
-            stamper,
+            stamper: TurnkeyApiKey::P256(stamper),
             source: CredentialSource::Environment,
             http: OnceLock::new(),
         }
@@ -352,9 +404,9 @@ fn transport(builder: ClientBuilder) -> ClientBuilder {
 }
 
 pub fn build_turnkey_client(
-    stamper: TurnkeyP256ApiKey,
+    stamper: TurnkeyApiKey,
     api_base_url: &ApiBaseUrl,
-) -> Result<TurnkeyClient<TurnkeyP256ApiKey>> {
+) -> Result<TurnkeyClient<TurnkeyApiKey>> {
     TurnkeyClient::builder()
         .api_key(stamper)
         .base_url(api_base_url.as_str())
@@ -366,12 +418,12 @@ pub fn build_turnkey_client(
 pub(crate) struct ReloadingClient {
     public_key: Vec<u8>,
     api_base_url: ApiBaseUrl,
-    client: Arc<TurnkeyClient<TurnkeyP256ApiKey>>,
+    client: Arc<TurnkeyClient<TurnkeyApiKey>>,
 }
 
 impl ReloadingClient {
     pub(crate) fn connect(auth: ResolvedAuth) -> Result<Self> {
-        let public_key = auth.stamper.compressed_public_key();
+        let public_key = auth.stamper.public_key();
         let client = build_turnkey_client(auth.stamper, &auth.api_base_url)?;
         Ok(Self {
             public_key,
@@ -380,7 +432,7 @@ impl ReloadingClient {
         })
     }
 
-    pub(crate) fn client(&self) -> &Arc<TurnkeyClient<TurnkeyP256ApiKey>> {
+    pub(crate) fn client(&self) -> &Arc<TurnkeyClient<TurnkeyApiKey>> {
         &self.client
     }
 
@@ -388,13 +440,13 @@ impl ReloadingClient {
         cached: &Mutex<Self>,
         options: &AuthOptions,
         organization_id: Uuid,
-    ) -> Result<Arc<TurnkeyClient<TurnkeyP256ApiKey>>> {
+    ) -> Result<Arc<TurnkeyClient<TurnkeyApiKey>>> {
         let auth = LoadedRegistry::load()
             .await?
             .resolve_for_organization(options, organization_id)
             .await?;
         let mut cached = cached.lock().unwrap_or_else(PoisonError::into_inner);
-        if auth.stamper.compressed_public_key() != cached.public_key
+        if auth.stamper.public_key() != cached.public_key
             || auth.api_base_url != cached.api_base_url
         {
             *cached = Self::connect(auth)?;
@@ -404,7 +456,7 @@ impl ReloadingClient {
 }
 
 pub(crate) async fn whoami(
-    client: &TurnkeyClient<TurnkeyP256ApiKey>,
+    client: &TurnkeyClient<TurnkeyApiKey>,
     organization_id: Uuid,
 ) -> Result<GetWhoamiResponse> {
     client
@@ -659,19 +711,22 @@ pub async fn secure_create(path: &Path, contents: &[u8]) -> Result<(), SecureCre
 
 // The decode errors echo private credential bytes, which must not enter the error chain.
 #[allow(clippy::map_err_ignore)]
-fn parse_key(private: &str, public: &str) -> Result<TurnkeyP256ApiKey> {
-    let bytes = hex::decode(private)
-        .map_err(|_| InvalidInput("private credential must be hexadecimal".into()))?;
+fn parse_key(curve: KeyAlgorithm, private: &str, public: &str) -> Result<TurnkeyApiKey> {
+    let bytes = Zeroizing::new(
+        hex::decode(private)
+            .map_err(|_| InvalidInput("private credential must be hexadecimal".into()))?,
+    );
     if bytes.len() != 32 {
-        return Err(
-            InvalidInput("P256 private credentials must contain exactly 32 bytes".into()).into(),
-        );
+        return Err(InvalidInput(format!(
+            "{curve} private credentials must contain exactly 32 bytes"
+        ))
+        .into());
     }
-    TurnkeyP256ApiKey::from_strings(private, Some(public))
-        .map_err(|_| InvalidInput("invalid P256 credential pair".into()).into())
+    TurnkeyApiKey::from_strings(curve.algorithm(), private, Some(public))
+        .map_err(|_| InvalidInput(format!("invalid {curve} credential pair")).into())
 }
 
-pub(crate) async fn read_key(path: &Path) -> Result<TurnkeyP256ApiKey> {
+pub(crate) async fn read_key(path: &Path) -> Result<TurnkeyApiKey> {
     let text = match fs::read_to_string(path).await {
         Ok(text) => Zeroizing::new(text),
         Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -687,7 +742,7 @@ pub(crate) async fn read_key(path: &Path) -> Result<TurnkeyP256ApiKey> {
     let StoredApiKey {
         public_key,
         private_key,
-        curve: _,
+        curve,
     } = serde_json::from_str(&text).map_err(|error| {
         Malformed::new(
             format!("invalid credential JSON in {}", path.display()),
@@ -695,7 +750,7 @@ pub(crate) async fn read_key(path: &Path) -> Result<TurnkeyP256ApiKey> {
         )
     })?;
     let private_key = Zeroizing::new(private_key);
-    parse_key(&private_key, &public_key)
+    parse_key(curve, &private_key, &public_key)
 }
 
 pub(crate) fn endpoint_override(options: &AuthOptions) -> Result<Option<ApiBaseUrl>> {
@@ -895,7 +950,7 @@ fn resolve_environment(options: &AuthOptions) -> Result<Option<ResolvedAuth>> {
     Ok(Some(ResolvedAuth {
         org_id: org,
         api_base_url: endpoint_override(options)?.unwrap_or_default(),
-        stamper: parse_key(&private, &public)?,
+        stamper: parse_key(KeyAlgorithm::of_public_key(&public)?, &private, &public)?,
         source: CredentialSource::Environment,
         http: OnceLock::new(),
     }))
@@ -976,7 +1031,7 @@ impl Registry {
 fn rejected(
     error: Error,
     organization_id: Uuid,
-    public_key: CompressedPublicKey,
+    public_key: ApiKeyId,
     credential: CredentialSource,
 ) -> Error {
     let error = error.context("Turnkey API request failed");
@@ -997,7 +1052,7 @@ pub async fn load_gpg_keys() -> Result<GpgKeyTable> {
 pub async fn open_gpg_key(
     options: &AuthOptions,
     key: Option<KeyName>,
-) -> Result<Result<(GpgKeyEntry, TurnkeyClient<TurnkeyP256ApiKey>), SelectError>> {
+) -> Result<Result<(GpgKeyEntry, TurnkeyClient<TurnkeyApiKey>), SelectError>> {
     let (entry, auth) = match resolve_gpg_key(options, key).await? {
         Ok(resolved) => resolved,
         Err(error) => return Ok(Err(error)),
@@ -1059,7 +1114,7 @@ pub async fn load_ssh_keys() -> Result<SshKeyTable> {
 pub async fn open_ssh_key(
     options: &AuthOptions,
     key: Option<SshKeyName>,
-) -> Result<Result<(SshKeyEntry, TurnkeyClient<TurnkeyP256ApiKey>), SshSelectError>> {
+) -> Result<Result<(SshKeyEntry, TurnkeyClient<TurnkeyApiKey>), SshSelectError>> {
     let mut registry = LoadedRegistry::load().await?;
     let entry = match registry.take_ssh_keys()?.select(key) {
         Ok(entry) => entry,
@@ -1106,10 +1161,10 @@ pub async fn run_auth(command: AuthCommand, options: &AuthOptions) -> Result<Ope
                 CredentialSource::Environment => None,
                 CredentialSource::Profile(name) => Some(name),
             };
-            Ok(OperationOutput::result(
-                "auth.status",
-                json!({"ready": true, "profile": profile, "organizationId": auth.org_id, "apiBaseUrl": auth.api_base_url, "publicKey": hex::encode(auth.stamper.compressed_public_key()), "credentialSource": source}),
-            ))
+            let id = ApiKeyId::try_from(&auth.stamper)?;
+            let mut record = json!({"ready": true, "profile": profile, "organizationId": auth.org_id, "apiBaseUrl": auth.api_base_url, "publicKey": id.record_public_key(), "credentialSource": source});
+            id.insert_key_id(&mut record);
+            Ok(OperationOutput::result("auth.status", record))
         }
         AuthCommand::Whoami => {
             let ResolvedAuth {
@@ -1119,7 +1174,7 @@ pub async fn run_auth(command: AuthCommand, options: &AuthOptions) -> Result<Ope
                 source,
                 http: _,
             } = resolve(options).await?;
-            let public_key = CompressedPublicKey::from(&stamper);
+            let public_key = ApiKeyId::try_from(&stamper)?;
             let client = build_turnkey_client(stamper, &api_base_url)?;
             let identity = whoami(&client, org_id)
                 .await
@@ -1183,7 +1238,7 @@ async fn login(args: LoginArgs, options: &AuthOptions) -> Result<OperationOutput
         .into());
     }
     let stamper = read_key(api_key_file).await?;
-    let public_key = CompressedPublicKey::from(&stamper);
+    let public_key = ApiKeyId::try_from(&stamper)?;
     let client = build_turnkey_client(stamper, api_base_url)?;
     let identity = whoami(&client, *organization_id).await.map_err(|error| {
         rejected(
@@ -1216,7 +1271,11 @@ pub async fn create_profile(
     organization_id: Uuid,
     api_base_url: ApiBaseUrl,
 ) -> Result<OperationOutput> {
-    let CreateArgs { name, api_key_file } = args;
+    let CreateArgs {
+        name,
+        api_key_file,
+        curve,
+    } = args;
     let path = registry_path()?;
     let _lock = registry_lock(&path).await?;
     let mut registry = load(&path).await?;
@@ -1230,23 +1289,24 @@ pub async fn create_profile(
         }
         Entry::Vacant(slot) => slot,
     };
-    let (api_key_file, public_key, created, next_step) = match api_key_file {
+    let (api_key_file, id, created, next_step) = match api_key_file {
         Some(file) => {
-            let ImportedApiKey {
-                public_key,
-                path,
-                created,
-            } = import(&read_key(&file).await?).await?;
+            let ImportedApiKey { id, path, created } = import(&read_key(&file).await?).await?;
             let next_step = format!("run tk login --profile-name {}", slot.key());
-            (path.clone(), public_key, created.then_some(path), next_step)
+            (path.clone(), id, created.then_some(path), next_step)
         }
         None => {
-            let GeneratedApiKey { public_key, path } = generate(None).await?;
+            let GeneratedApiKey {
+                id,
+                public_key: _,
+                path,
+            } = generate(None, curve).await?;
             let next_step = format!(
-                "register public key {public_key} (API_KEY_CURVE_P256) on a user in organization {organization_id}, under Advanced settings when adding the API key in the dashboard, then run tk login --profile-name {}",
+                "register {} on a user in organization {organization_id}, under Advanced settings when adding the API key in the dashboard, then run tk login --profile-name {}",
+                id.registration(),
                 slot.key()
             );
-            (path.clone(), public_key, Some(path), next_step)
+            (path.clone(), id, Some(path), next_step)
         }
     };
     let profile = Profile {
@@ -1259,12 +1319,13 @@ pub async fn create_profile(
         "saved profile {name} with credential {}; {next_step}",
         profile.api_key_file.display()
     );
-    let record = json!({
+    let mut record = json!({
         "name": name,
         "profile": profile,
-        "publicKey": public_key,
+        "publicKey": id.record_public_key(),
         "nextStep": next_step,
     });
+    id.insert_key_id(&mut record);
     slot.insert(profile);
     if let Err(error) = save(&path, &registry).await {
         if let Some(created) = created {
@@ -1364,13 +1425,14 @@ pub async fn run_profile(
             let mut previous = None;
             if let Some(api_key_file) = api_key_file {
                 let ImportedApiKey {
-                    public_key,
+                    id,
                     path: key_file,
                     created: new_file,
                 } = import(&read_key(&api_key_file).await?).await?;
                 created = new_file.then(|| key_file.clone());
                 let replaced = mem::replace(&mut profile.api_key_file, key_file);
-                record["publicKey"] = public_key.to_string().into();
+                record["publicKey"] = id.record_public_key().into();
+                id.insert_key_id(&mut record);
                 record["previousApiKeyFile"] = replaced.to_string_lossy().into();
                 record["previousApiKeyFileRemoved"] = false.into();
                 previous = Some(replaced).filter(|replaced| *replaced != profile.api_key_file);
@@ -1399,12 +1461,75 @@ pub async fn run_profile(
 mod tests {
     use std::os::unix::fs::symlink;
 
+    use clap::{Parser, error::ErrorKind};
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
         matchers::{header, method},
     };
 
     use super::*;
+
+    #[derive(Debug, Parser)]
+    struct ProfileParser {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    }
+
+    #[test]
+    fn profile_create_curve_defaults_to_p256_and_conflicts_with_an_api_key_file() {
+        assert!(matches!(
+            ProfileParser::try_parse_from(["profile", "create"]),
+            Ok(ProfileParser {
+                command: ProfileCommand::Create(CreateArgs {
+                    curve: KeyAlgorithm::P256,
+                    ..
+                }),
+            })
+        ));
+        assert!(matches!(
+            ProfileParser::try_parse_from(["profile", "create", "--curve", "ml-dsa-44"]),
+            Ok(ProfileParser {
+                command: ProfileCommand::Create(CreateArgs {
+                    curve: KeyAlgorithm::MlDsa44,
+                    ..
+                }),
+            })
+        ));
+        assert_eq!(
+            ProfileParser::try_parse_from([
+                "profile",
+                "create",
+                "--curve",
+                "ml-dsa-44",
+                "--api-key-file",
+                "key.json",
+            ])
+            .unwrap_err()
+            .kind(),
+            ErrorKind::ArgumentConflict
+        );
+    }
+
+    #[test]
+    fn public_key_length_selects_p256_for_both_sec1_encodings() {
+        assert_eq!(
+            KeyAlgorithm::of_public_key(&"ab".repeat(33)).unwrap(),
+            KeyAlgorithm::P256
+        );
+        assert_eq!(
+            KeyAlgorithm::of_public_key(&"ab".repeat(65)).unwrap(),
+            KeyAlgorithm::P256
+        );
+        assert_eq!(
+            KeyAlgorithm::of_public_key(&"ab".repeat(1312)).unwrap(),
+            KeyAlgorithm::MlDsa44
+        );
+        let error = KeyAlgorithm::of_public_key("abcd").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "public credential must be a compressed or uncompressed P256 public key, or an ML-DSA-44 public key"
+        );
+    }
 
     #[test]
     fn the_default_api_base_url_parses() {

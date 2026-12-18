@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
 use tracing::debug;
-use turnkey_api_key_stamper::TurnkeyP256ApiKey;
+use turnkey_api_key_stamper::TurnkeyApiKey;
 use turnkey_client::{
     ActivityResult, TurnkeyClient,
     generated::{
@@ -76,7 +76,7 @@ pub struct WalletKeys {
 }
 
 pub async fn read_wallet(
-    client: &TurnkeyClient<TurnkeyP256ApiKey>,
+    client: &TurnkeyClient<TurnkeyApiKey>,
     organization_id: Uuid,
     wallet_id: Uuid,
 ) -> Result<WalletKeys> {
@@ -194,7 +194,7 @@ fn sort_accounts(accounts: Vec<WalletAccount>) -> Result<WalletKeys> {
 }
 
 pub async fn create_key(
-    client: &TurnkeyClient<TurnkeyP256ApiKey>,
+    client: &TurnkeyClient<TurnkeyApiKey>,
     organization_id: Uuid,
     wallet_id: Uuid,
     index: u32,

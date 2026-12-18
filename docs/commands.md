@@ -650,7 +650,8 @@ tk api-key generate [OPTIONS]
 
 | Argument | Notes | Description |
 |---|---|---|
-| `--output <OUTPUT>` |  | New credential JSON path; defaults to a file named by the public key under ~/.config/turnkey/tk/api-keys/ |
+| `--output <OUTPUT>` |  | New credential JSON path; defaults to a file named by the key's ID under ~/.config/turnkey/tk/api-keys/ |
+| `--curve <CURVE>` | default `p256`; one of `p256`, `ml-dsa-44` | Curve of the new credential |
 
 #### `tk api-key list`
 
@@ -1156,7 +1157,7 @@ tk session provision [OPTIONS] --user-id <USER_ID> --public-key <PUBLIC_KEY>
 | Argument | Notes | Description |
 |---|---|---|
 | `--user-id <USER_ID>` | required | User who will own the new expiring API key |
-| `--public-key <PUBLIC_KEY>` | required | Compressed P256 public key (hex) printed by `tk session request` |
+| `--public-key <PUBLIC_KEY>` | required | Public key printed by `tk session request`: compressed P256 hex, or an ML-DSA-44 public key |
 | `--expires-in <EXPIRES_IN>` | default `7d` | Lifetime of the key, for example 7d, 48h, 30m |
 | `--label <LABEL>` |  | Label of the API key; defaults to `session-EXPIRES_IN-UNIX_SECONDS`, for example session-7d-1789000000 |
 
@@ -1474,7 +1475,12 @@ tk profile create [OPTIONS]
 | Argument | Notes | Description |
 |---|---|---|
 | `--profile-name <NAME>` | default `default` | Name for the new profile |
-| `--api-key-file <API_KEY_FILE>` |  | Existing P256 credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ instead of generating one |
+| `--api-key-file <API_KEY_FILE>` |  | Existing credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ instead of generating one |
+| `--curve <CURVE>` | default `p256`; one of `p256`, `ml-dsa-44` | Curve of the generated credential |
+
+Constraints:
+
+- `--curve` conflicts with `--api-key-file`
 
 #### `tk profile list`
 
@@ -1531,4 +1537,4 @@ tk profile set [OPTIONS] --profile-name <NAME>
 | Argument | Notes | Description |
 |---|---|---|
 | `--profile-name <NAME>` | required | Saved profile to update |
-| `--api-key-file <API_KEY_FILE>` |  | Existing P256 credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ and use from now on |
+| `--api-key-file <API_KEY_FILE>` |  | Existing credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ and use from now on |

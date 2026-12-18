@@ -1,7 +1,7 @@
 //! Signs `OpenPGP` digests through Turnkey sign raw payload.
 
 use anyhow::{Context, Result};
-use turnkey_api_key_stamper::TurnkeyP256ApiKey;
+use turnkey_api_key_stamper::TurnkeyApiKey;
 use turnkey_client::{
     ActivityResult, TurnkeyClient,
     generated::{
@@ -22,12 +22,12 @@ use crate::{
 /// The digest is already the value `OpenPGP` signs, so the hash function is
 /// [`HashFunction::NoOp`].
 pub struct TurnkeySigner<'c> {
-    client: &'c TurnkeyClient<TurnkeyP256ApiKey>,
+    client: &'c TurnkeyClient<TurnkeyApiKey>,
     org_id: Uuid,
 }
 
 impl<'c> TurnkeySigner<'c> {
-    pub fn new(client: &'c TurnkeyClient<TurnkeyP256ApiKey>, org_id: Uuid) -> Self {
+    pub fn new(client: &'c TurnkeyClient<TurnkeyApiKey>, org_id: Uuid) -> Self {
         Self { client, org_id }
     }
 }

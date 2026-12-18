@@ -14,6 +14,7 @@ fn binding() -> Binding {
         "https://api.turnkey.com",
         TurnkeyP256ApiKey::generate(),
     ))
+    .unwrap()
 }
 
 fn wallet() -> ImportTarget {

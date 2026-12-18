@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use turnkey_api_key_stamper::TurnkeyP256ApiKey;
+use turnkey_api_key_stamper::TurnkeyApiKey;
 use turnkey_client::{
     ActivityResult, TurnkeyClient,
     generated::{
@@ -29,7 +29,7 @@ pub struct NamedPrivateKey {
 }
 
 pub async fn create_private_key(
-    client: &TurnkeyClient<TurnkeyP256ApiKey>,
+    client: &TurnkeyClient<TurnkeyApiKey>,
     organization_id: Uuid,
     name: String,
 ) -> Result<NamedPrivateKey> {
@@ -52,7 +52,11 @@ pub async fn create_private_key(
         });
     }
     let ActivityResult {
-        result: CreatePrivateKeysResultV2 { private_keys },
+        result:
+            CreatePrivateKeysResultV2 {
+                private_keys,
+                external_signer_encrypted_private_keys: _,
+            },
         activity_id,
         status: _,
         app_proofs: _,
@@ -103,7 +107,7 @@ pub async fn create_private_key(
 }
 
 pub async fn get_private_key(
-    client: &TurnkeyClient<TurnkeyP256ApiKey>,
+    client: &TurnkeyClient<TurnkeyApiKey>,
     organization_id: Uuid,
     requested_id: &PrivateKeyId,
 ) -> Result<Ed25519PublicKey> {
@@ -167,6 +171,7 @@ fn ed25519_public_key(private_key: PrivateKey) -> Result<(PrivateKeyId, Ed25519P
 #[allow(clippy::disallowed_types)]
 mod tests {
     use serde_json::{Value, json};
+    use turnkey_api_key_stamper::TurnkeyP256ApiKey;
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 
     use super::*;

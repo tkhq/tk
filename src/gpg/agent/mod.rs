@@ -30,7 +30,7 @@ use tokio::{
     time::timeout,
 };
 use tracing::warn;
-use turnkey_api_key_stamper::TurnkeyP256ApiKey;
+use turnkey_api_key_stamper::TurnkeyApiKey;
 use turnkey_client::TurnkeyClient;
 use uuid::Uuid;
 
@@ -96,7 +96,7 @@ struct State {
 }
 
 enum Credential {
-    Fixed(Arc<TurnkeyClient<TurnkeyP256ApiKey>>),
+    Fixed(Arc<TurnkeyClient<TurnkeyApiKey>>),
     FromRegistry {
         options: AuthOptions,
         cached: Mutex<ReloadingClient>,
@@ -104,7 +104,7 @@ enum Credential {
 }
 
 impl State {
-    async fn client(&self) -> Result<Arc<TurnkeyClient<TurnkeyP256ApiKey>>> {
+    async fn client(&self) -> Result<Arc<TurnkeyClient<TurnkeyApiKey>>> {
         let (options, cached) = match &self.credential {
             Credential::Fixed(client) => return Ok(Arc::clone(client)),
             Credential::FromRegistry { options, cached } => (options, cached),
