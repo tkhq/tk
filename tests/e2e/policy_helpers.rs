@@ -17,7 +17,7 @@ pub(crate) fn allow_once(agent_tag: &str, human_tag: &str) -> String {
 }
 
 pub(crate) enum SignScope<'a> {
-    Wallet(&'a str),
+    WalletAccount(&'a str),
     PrivateKey(&'a str),
 }
 
@@ -38,7 +38,7 @@ impl Run {
         scope: SignScope<'_>,
     ) -> String {
         let scope = match scope {
-            SignScope::Wallet(id) => format!("wallet.id == '{id}'"),
+            SignScope::WalletAccount(address) => format!("wallet_account.address == '{address}'"),
             SignScope::PrivateKey(id) => format!("private_key.id == '{id}'"),
         };
         self.create_policy_from_flags(
