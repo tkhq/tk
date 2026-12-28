@@ -218,7 +218,8 @@ pub async fn run(command: SshCommand, options: &AuthOptions) -> Result<Outcome> 
             command: KeysCommand::Create(CreateArgs { name }),
         } => {
             let resolved = auth::resolve(options).await?;
-            let client = build_turnkey_client(resolved.stamper, &resolved.api_base_url)?;
+            let client =
+                build_turnkey_client(resolved.credential.into_stamper(), &resolved.api_base_url)?;
             let NamedPrivateKey {
                 id,
                 public_key,
@@ -235,7 +236,8 @@ pub async fn run(command: SshCommand, options: &AuthOptions) -> Result<Outcome> 
             command: KeysCommand::Add(AddArgs { private_key_id }),
         } => {
             let resolved = auth::resolve(options).await?;
-            let client = build_turnkey_client(resolved.stamper, &resolved.api_base_url)?;
+            let client =
+                build_turnkey_client(resolved.credential.into_stamper(), &resolved.api_base_url)?;
             let public_key =
                 keys::get_private_key(&client, resolved.org_id, &private_key_id).await?;
             let record = register(resolved.org_id, private_key_id, public_key).await?;

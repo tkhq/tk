@@ -203,7 +203,8 @@ mod tests {
             .mount(&server)
             .await;
         let auth = ResolvedAuth::for_tests(ORG, &server.uri(), TurnkeyP256ApiKey::generate());
-        let client = build_turnkey_client(auth.stamper, &auth.api_base_url).unwrap();
+        let client =
+            build_turnkey_client(auth.credential.into_stamper(), &auth.api_base_url).unwrap();
         get_private_key(
             &client,
             auth.org_id,

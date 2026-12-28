@@ -8,10 +8,7 @@ use turnkey_client::generated::{
     services::coordinator::public::v1::GetApiKeysRequest,
 };
 
-use super::{
-    duration::{ExpiresIn, human_seconds},
-    public_key::ApiKeyId,
-};
+use super::duration::{ExpiresIn, human_seconds};
 use crate::{
     auth::{Profile, build_turnkey_client, read_key, saved_profile, whoami},
     errors::{MissingResource, SessionExpiring},
@@ -39,9 +36,8 @@ pub(super) async fn run(args: StatusArgs) -> Result<OperationOutput> {
         api_base_url,
         api_key_file,
     } = saved_profile(&name).await?;
-    let key = read_key(&api_key_file).await?;
-    let public_key = ApiKeyId::try_from(&key)?;
-    let client = build_turnkey_client(key, &api_base_url)?;
+    let (stamper, public_key) = read_key(&api_key_file).await?.into_parts();
+    let client = build_turnkey_client(stamper, &api_base_url)?;
     let identity = whoami(&client, organization_id).await?;
     let listed = client
         .get_api_keys(GetApiKeysRequest {
@@ -69,7 +65,7 @@ pub(super) async fn run(args: StatusArgs) -> Result<OperationOutput> {
     let mut data = json!({
         "profile": name,
         "userId": identity.user_id,
-        "publicKey": public_key.record_public_key(),
+        "publicKey": public_key.to_string(),
         "apiKeyId": api_key_id,
         "apiKeyName": api_key_name,
         "createdAt": created_at.map(|Timestamp { seconds, nanos: _ }| seconds),

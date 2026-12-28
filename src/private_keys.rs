@@ -146,7 +146,8 @@ impl PreparedPrivateKeyCommand {
             .map(Into::into),
             Self::List => {
                 let organization_id = auth.org_id.to_string();
-                let client = build_turnkey_client(auth.stamper, &auth.api_base_url)?;
+                let client =
+                    build_turnkey_client(auth.credential.into_stamper(), &auth.api_base_url)?;
                 let data = client
                     .get_private_keys(GetPrivateKeysRequest { organization_id })
                     .await?;

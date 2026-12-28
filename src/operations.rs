@@ -349,7 +349,8 @@ async fn post<R: DeserializeOwned>(
     mutation: bool,
 ) -> Result<R> {
     let stamp = auth
-        .stamper
+        .credential
+        .stamper()
         .stamp(body.as_bytes())
         .context("could not stamp request")?;
     let name = endpoint
@@ -515,7 +516,8 @@ impl PreparedRequest {
         let endpoint = url(auth.api_base_url.as_str(), &raw)?;
         if self.stamp_only {
             let stamp = auth
-                .stamper
+                .credential
+                .stamper()
                 .stamp(body.as_bytes())
                 .context("could not stamp request")?;
             return Ok(OperationOutput::result(

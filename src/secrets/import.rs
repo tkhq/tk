@@ -23,10 +23,10 @@ pub(super) async fn run(
     let ResolvedAuth {
         org_id,
         api_base_url,
-        stamper,
+        credential,
         ..
     } = auth;
-    let client = build_turnkey_client(stamper, &api_base_url)?;
+    let client = build_turnkey_client(credential.into_stamper(), &api_base_url)?;
     let properties: BTreeMap<String, String> = properties.into();
     let plaintext = take(&mut *value);
     let ActivityResult {

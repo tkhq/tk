@@ -309,7 +309,7 @@ async fn open_wallet(
     wallet_id: Uuid,
 ) -> Result<(Uuid, TurnkeyClient<TurnkeyApiKey>, keys::WalletKeys)> {
     let auth = auth::resolve(options).await?;
-    let client = build_turnkey_client(auth.stamper, &auth.api_base_url)?;
+    let client = build_turnkey_client(auth.credential.into_stamper(), &auth.api_base_url)?;
     let wallet = keys::read_wallet(&client, auth.org_id, wallet_id).await?;
     Ok((auth.org_id, client, wallet))
 }

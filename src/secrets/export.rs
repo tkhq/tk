@@ -38,10 +38,10 @@ pub(super) async fn list(
             let ResolvedAuth {
                 org_id,
                 api_base_url,
-                stamper,
+                credential,
                 ..
             } = auth;
-            let client = build_turnkey_client(stamper, &api_base_url)?;
+            let client = build_turnkey_client(credential.into_stamper(), &api_base_url)?;
             let ListSecretsResponse { secrets } = client
                 .list_secrets(ListSecretsRequest {
                     organization_id: org_id.to_string(),

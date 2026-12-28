@@ -1,4 +1,4 @@
-//! API key identifiers as the CLI accepts and prints them.
+//! API key public keys and identifiers as the CLI accepts and prints them.
 
 use std::{
     fmt::{self, Display, Formatter},
@@ -8,43 +8,31 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use turnkey_api_key_stamper::{TurnkeyApiKey, TurnkeyP256ApiKey};
-use turnkey_client::generated::external::data::v1::ApiKey;
+use turnkey_api_key_stamper::{TurnkeyMlDsa44ApiKey, TurnkeyP256ApiKey};
+use turnkey_client::generated::{external::data::v1::ApiKey, immutable::common::v1::ApiKeyCurve};
 
-use crate::{errors::InvalidInput, path_segment::PathSegment};
+use crate::{auth::KeyAlgorithm, errors::InvalidInput, path_segment::PathSegment};
 
 pub(crate) const P256_COMPRESSED_HEX_LEN: usize = 66;
 pub(crate) const P256_UNCOMPRESSED_HEX_LEN: usize = 130;
 pub(crate) const ML_DSA_44_PUBLIC_HEX_LEN: usize = 2624;
-const ML_DSA_44_KEY_ID_HEX_LEN: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "String")]
-pub(crate) struct CompressedPublicKey(String);
-
-impl CompressedPublicKey {
-    pub(crate) fn matches(&self, key: &ApiKey) -> bool {
-        key.credential
-            .as_ref()
-            .is_some_and(|credential| credential.public_key.eq_ignore_ascii_case(&self.0))
-    }
-}
+#[serde(try_from = "String", into = "String")]
+pub(crate) struct CompressedPublicKey([u8; 33]);
 
 impl FromStr for CompressedPublicKey {
     type Err = InvalidInput;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let key = text.trim().to_ascii_lowercase();
-        let valid = key.len() == P256_COMPRESSED_HEX_LEN
-            && (key.starts_with("02") || key.starts_with("03"))
-            && key.chars().all(|c| c.is_ascii_hexdigit());
-        if valid {
-            Ok(Self(key))
-        } else {
-            Err(InvalidInput(
+        let text = text.trim();
+        let mut key = [0_u8; 33];
+        match hex::decode_to_slice(text, &mut key) {
+            Ok(()) if matches!(key[0], 2 | 3) => Ok(Self(key)),
+            _ => Err(InvalidInput(
                 "must be a compressed P256 public key: 66 hex characters starting with 02 or 03"
                     .into(),
-            ))
+            )),
         }
     }
 }
@@ -57,127 +45,164 @@ impl TryFrom<String> for CompressedPublicKey {
     }
 }
 
-impl From<&TurnkeyP256ApiKey> for CompressedPublicKey {
-    fn from(key: &TurnkeyP256ApiKey) -> Self {
-        Self(hex::encode(key.compressed_public_key()))
+impl From<CompressedPublicKey> for String {
+    fn from(key: CompressedPublicKey) -> Self {
+        key.to_string()
     }
 }
 
-impl CompressedPublicKey {
-    fn as_str(&self) -> &str {
-        &self.0
+impl From<&TurnkeyP256ApiKey> for CompressedPublicKey {
+    fn from(key: &TurnkeyP256ApiKey) -> Self {
+        // A compressed SEC1 P256 point is always 33 bytes.
+        let mut bytes = [0_u8; 33];
+        for (byte, source) in bytes.iter_mut().zip(key.compressed_public_key()) {
+            *byte = source;
+        }
+        Self(bytes)
     }
 }
 
 impl Display for CompressedPublicKey {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(&hex::encode(self.0))
     }
 }
 
 impl PathSegment for CompressedPublicKey {}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MlDsa44KeyId([u8; 32]);
+
+impl Display for MlDsa44KeyId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&hex::encode(self.0))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum RegisterablePublicKey {
+    P256(CompressedPublicKey),
+    MlDsa44 {
+        public_key: Vec<u8>,
+        key_id: MlDsa44KeyId,
+    },
+}
+
+impl RegisterablePublicKey {
+    fn ml_dsa_44(public_key: Vec<u8>) -> Self {
+        Self::MlDsa44 {
+            key_id: MlDsa44KeyId(Sha256::digest(&public_key).into()),
+            public_key,
+        }
+    }
+
+    pub(crate) fn key_id(&self) -> Option<&MlDsa44KeyId> {
+        match self {
+            Self::P256(_) => None,
+            Self::MlDsa44 {
+                public_key: _,
+                key_id,
+            } => Some(key_id),
+        }
+    }
+
+    pub(crate) fn to_id(&self) -> ApiKeyId {
+        match self {
+            Self::P256(key) => ApiKeyId::P256(key.clone()),
+            Self::MlDsa44 {
+                public_key: _,
+                key_id,
+            } => ApiKeyId::MlDsa44(key_id.clone()),
+        }
+    }
+
+    pub(crate) fn curve(&self) -> KeyAlgorithm {
+        match self {
+            Self::P256(_) => KeyAlgorithm::P256,
+            Self::MlDsa44 { .. } => KeyAlgorithm::MlDsa44,
+        }
+    }
+
+    pub(crate) fn curve_type(&self) -> ApiKeyCurve {
+        match self {
+            Self::P256(_) => ApiKeyCurve::P256,
+            Self::MlDsa44 { .. } => ApiKeyCurve::MlDsa44,
+        }
+    }
+
+    // Turnkey lists an ML-DSA-44 key's credential under its key ID, not its public key.
+    pub(crate) fn matches(&self, key: &ApiKey) -> bool {
+        let registered: &[u8] = match self {
+            Self::P256(CompressedPublicKey(key)) => key,
+            Self::MlDsa44 {
+                public_key: _,
+                key_id: MlDsa44KeyId(key_id),
+            } => key_id,
+        };
+        key.credential.as_ref().is_some_and(|credential| {
+            hex::decode(&credential.public_key).is_ok_and(|listed| listed == registered)
+        })
+    }
+
+    pub(crate) fn insert_key_id(&self, record: &mut Value) {
+        if let (Some(key_id), Some(object)) = (self.key_id(), record.as_object_mut()) {
+            object.insert("keyId".to_owned(), key_id.to_string().into());
+        }
+    }
+
+    pub(crate) fn registration(&self) -> String {
+        format!("public key {self} ({})", self.curve_type().as_str_name())
+    }
+}
+
+impl From<&TurnkeyP256ApiKey> for RegisterablePublicKey {
+    fn from(key: &TurnkeyP256ApiKey) -> Self {
+        Self::P256(key.into())
+    }
+}
+
+impl From<&TurnkeyMlDsa44ApiKey> for RegisterablePublicKey {
+    fn from(key: &TurnkeyMlDsa44ApiKey) -> Self {
+        Self::ml_dsa_44(key.public_key())
+    }
+}
+
+impl FromStr for RegisterablePublicKey {
+    type Err = InvalidInput;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if let Ok(key) = text.parse() {
+            return Ok(Self::P256(key));
+        }
+        let text = text.trim();
+        match hex::decode(text) {
+            Ok(public_key) if text.len() == ML_DSA_44_PUBLIC_HEX_LEN => {
+                Ok(Self::ml_dsa_44(public_key))
+            }
+            _ => Err(InvalidInput(
+                "must be a compressed P256 public key or an ML-DSA-44 public key".into(),
+            )),
+        }
+    }
+}
+
+impl Display for RegisterablePublicKey {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::P256(key) => key.fmt(f),
+            Self::MlDsa44 {
+                public_key,
+                key_id: _,
+            } => f.write_str(&hex::encode(public_key)),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub(crate) enum ApiKeyId {
     P256(CompressedPublicKey),
     MlDsa44(MlDsa44KeyId),
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct MlDsa44KeyId {
-    id: String,
-    // Parsed ids only have the key id. The hex public key is present when this
-    // was built from the signing key.
-    public_key: Option<String>,
-}
-
-impl PartialEq for MlDsa44KeyId {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-
-impl MlDsa44KeyId {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
-impl ApiKeyId {
-    pub(crate) fn as_str(&self) -> &str {
-        match self {
-            Self::P256(key) => key.as_str(),
-            Self::MlDsa44(id) => id.id(),
-        }
-    }
-
-    pub(crate) fn record_public_key(&self) -> &str {
-        match self {
-            Self::P256(key) => key.as_str(),
-            Self::MlDsa44(MlDsa44KeyId {
-                id: _,
-                public_key: Some(public_key),
-            }) => public_key,
-            Self::MlDsa44(MlDsa44KeyId {
-                id,
-                public_key: None,
-            }) => id,
-        }
-    }
-
-    pub(crate) fn key_id(&self) -> Option<&str> {
-        match self {
-            Self::P256(_) => None,
-            Self::MlDsa44(id) => Some(id.id()),
-        }
-    }
-
-    pub(crate) fn insert_key_id(&self, record: &mut Value) {
-        let Some(key_id) = self.key_id() else {
-            return;
-        };
-        let Some(object) = record.as_object_mut() else {
-            return;
-        };
-        object.insert("keyId".to_owned(), key_id.into());
-    }
-
-    pub(crate) fn matches(&self, key: &ApiKey) -> bool {
-        key.credential
-            .as_ref()
-            .is_some_and(|credential| credential.public_key.eq_ignore_ascii_case(self.as_str()))
-    }
-
-    pub(crate) fn registration(&self) -> String {
-        match self {
-            Self::P256(key) => format!("public key {key} (API_KEY_CURVE_P256)"),
-            Self::MlDsa44(_) => {
-                format!(
-                    "public key {} (API_KEY_CURVE_ML_DSA_44)",
-                    self.record_public_key()
-                )
-            }
-        }
-    }
-}
-
-impl TryFrom<&TurnkeyApiKey> for ApiKeyId {
-    type Error = InvalidInput;
-
-    fn try_from(key: &TurnkeyApiKey) -> Result<Self, Self::Error> {
-        match key {
-            TurnkeyApiKey::P256(key) => Ok(Self::P256(CompressedPublicKey::from(key))),
-            TurnkeyApiKey::MlDsa44(key) => Ok(Self::MlDsa44(MlDsa44KeyId {
-                id: hex::encode(key.key_id()),
-                public_key: Some(hex::encode(key.public_key())),
-            })),
-            other => Err(InvalidInput(format!(
-                "{} API keys are not supported",
-                other.algorithm().api_name()
-            ))),
-        }
-    }
 }
 
 impl FromStr for ApiKeyId {
@@ -187,16 +212,12 @@ impl FromStr for ApiKeyId {
         if let Ok(key) = text.parse() {
             return Ok(Self::P256(key));
         }
-        let id = text.trim().to_ascii_lowercase();
-        if id.len() == ML_DSA_44_KEY_ID_HEX_LEN && id.chars().all(|c| c.is_ascii_hexdigit()) {
-            Ok(Self::MlDsa44(MlDsa44KeyId {
-                id,
-                public_key: None,
-            }))
-        } else {
-            Err(InvalidInput(
+        let mut id = [0_u8; 32];
+        match hex::decode_to_slice(text.trim(), &mut id) {
+            Ok(()) => Ok(Self::MlDsa44(MlDsa44KeyId(id))),
+            Err(_) => Err(InvalidInput(
                 "must be a compressed P256 public key or a 64-character ML-DSA-44 key ID".into(),
-            ))
+            )),
         }
     }
 }
@@ -211,107 +232,16 @@ impl TryFrom<String> for ApiKeyId {
 
 impl From<ApiKeyId> for String {
     fn from(id: ApiKeyId) -> Self {
-        match id {
-            ApiKeyId::P256(CompressedPublicKey(key)) => key,
-            ApiKeyId::MlDsa44(MlDsa44KeyId { id, public_key: _ }) => id,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct MlDsa44PublicKey {
-    public_key: String,
-    key_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum RegisterablePublicKey {
-    P256(CompressedPublicKey),
-    MlDsa44(MlDsa44PublicKey),
-}
-
-impl RegisterablePublicKey {
-    pub(crate) fn as_str(&self) -> &str {
-        match self {
-            Self::P256(key) => key.as_str(),
-            Self::MlDsa44(MlDsa44PublicKey {
-                public_key,
-                key_id: _,
-            }) => public_key,
-        }
-    }
-
-    pub(crate) fn key_id(&self) -> Option<&str> {
-        match self {
-            Self::P256(_) => None,
-            Self::MlDsa44(MlDsa44PublicKey {
-                public_key: _,
-                key_id,
-            }) => Some(key_id),
-        }
-    }
-
-    pub(crate) fn matches(&self, key: &ApiKey) -> bool {
-        let expected = match self {
-            Self::P256(public_key) => return public_key.matches(key),
-            Self::MlDsa44(MlDsa44PublicKey {
-                public_key: _,
-                key_id,
-            }) => key_id,
-        };
-        key.credential
-            .as_ref()
-            .is_some_and(|credential| credential.public_key.eq_ignore_ascii_case(expected))
-    }
-
-    pub(crate) fn insert_key_id(&self, record: &mut Value) {
-        let Some(key_id) = self.key_id() else {
-            return;
-        };
-        let Some(object) = record.as_object_mut() else {
-            return;
-        };
-        object.insert("keyId".to_owned(), key_id.into());
-    }
-}
-
-impl FromStr for RegisterablePublicKey {
-    type Err = InvalidInput;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        if let Ok(key) = text.parse() {
-            return Ok(Self::P256(key));
-        }
-        let public_key = text.trim().to_ascii_lowercase();
-        if public_key.len() == ML_DSA_44_PUBLIC_HEX_LEN
-            && public_key.chars().all(|c| c.is_ascii_hexdigit())
-        {
-            let Ok(bytes) = hex::decode(&public_key) else {
-                return Err(InvalidInput(
-                    "must be a compressed P256 public key or an ML-DSA-44 public key".into(),
-                ));
-            };
-            Ok(Self::MlDsa44(MlDsa44PublicKey {
-                key_id: hex::encode(Sha256::digest(bytes)),
-                public_key,
-            }))
-        } else {
-            Err(InvalidInput(
-                "must be a compressed P256 public key or an ML-DSA-44 public key".into(),
-            ))
-        }
-    }
-}
-
-impl Display for RegisterablePublicKey {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        id.to_string()
     }
 }
 
 impl Display for ApiKeyId {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        match self {
+            Self::P256(key) => key.fmt(f),
+            Self::MlDsa44(id) => id.fmt(f),
+        }
     }
 }
 
@@ -319,15 +249,13 @@ impl PathSegment for ApiKeyId {}
 
 #[cfg(test)]
 mod tests {
-    use turnkey_api_key_stamper::{ApiKeyAlgorithm, TurnkeyMlDsa44ApiKey};
-
     use super::*;
 
     #[test]
     fn a_p256_key_id_serializes_as_its_compressed_public_key() {
         let key = TurnkeyP256ApiKey::generate();
         let compressed = hex::encode(key.compressed_public_key());
-        let id = ApiKeyId::try_from(&TurnkeyApiKey::P256(key)).unwrap();
+        let id = RegisterablePublicKey::from(&key).to_id();
         assert_eq!(
             serde_json::to_string(&id).unwrap(),
             format!(r#""{compressed}""#)
@@ -340,26 +268,17 @@ mod tests {
         let key = TurnkeyMlDsa44ApiKey::generate();
         let key_id = hex::encode(key.key_id());
         let public_key = hex::encode(key.public_key());
-        let id = ApiKeyId::try_from(&TurnkeyApiKey::MlDsa44(key)).unwrap();
+        let registerable = RegisterablePublicKey::from(&key);
+        let id = registerable.to_id();
         assert_eq!(id.to_string(), key_id);
-        assert_eq!(id.record_public_key(), public_key);
+        assert_eq!(registerable.to_string(), public_key);
         assert_eq!(
-            id.registration(),
+            registerable.registration(),
             format!("public key {public_key} (API_KEY_CURVE_ML_DSA_44)")
         );
         assert_eq!(
             serde_json::from_str::<ApiKeyId>(&format!(r#""{key_id}""#)).unwrap(),
             id
-        );
-    }
-
-    #[test]
-    fn an_unsupported_algorithm_is_not_labelled_p256() {
-        let key = TurnkeyApiKey::generate(ApiKeyAlgorithm::Secp256k1);
-        let InvalidInput(message) = ApiKeyId::try_from(&key).unwrap_err();
-        assert_eq!(
-            message,
-            "API_KEY_CURVE_SECP256K1 API keys are not supported"
         );
     }
 
@@ -375,8 +294,9 @@ mod tests {
         let public_key = hex::encode(ml.public_key());
         let parsed: RegisterablePublicKey = public_key.parse().unwrap();
         let key_id = hex::encode(ml.key_id());
-        assert_eq!(parsed.as_str(), public_key);
-        assert_eq!(parsed.key_id(), Some(key_id.as_str()));
+        assert_eq!(parsed, RegisterablePublicKey::from(&ml));
+        assert_eq!(parsed.to_string(), public_key);
+        assert_eq!(parsed.key_id().map(ToString::to_string), Some(key_id));
         let InvalidInput(message) = "abcd".parse::<RegisterablePublicKey>().unwrap_err();
         assert_eq!(
             message,
