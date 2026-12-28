@@ -293,13 +293,13 @@ impl Run {
     }
 
     pub(crate) fn generate_key(&self, path: &Path) -> Value {
-        self.generate_key_on_curve(path, "p256")
+        self.generate_key_with_algorithm(path, "p256")
     }
 
-    pub(crate) fn generate_key_on_curve(&self, path: &Path, curve: &str) -> Value {
+    pub(crate) fn generate_key_with_algorithm(&self, path: &Path, algorithm: &str) -> Value {
         let record = self.ok(self
             .cli()
-            .args(["api-key", "generate", "--curve", curve, "--output"])
+            .args(["api-key", "generate", "--algorithm", algorithm, "--output"])
             .arg(path));
         let stored: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         self.secrets

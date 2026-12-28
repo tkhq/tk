@@ -161,9 +161,9 @@ pub struct CreateArgs {
     /// Existing credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ instead of generating one.
     #[arg(long)]
     api_key_file: Option<PathBuf>,
-    /// Curve of the generated credential.
+    /// Signature algorithm of the generated credential.
     #[arg(long, value_enum, default_value_t, conflicts_with = "api_key_file")]
-    curve: KeyAlgorithm,
+    algorithm: KeyAlgorithm,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1316,7 +1316,7 @@ pub async fn create_profile(
     let CreateArgs {
         name,
         api_key_file,
-        curve,
+        algorithm,
     } = args;
     let path = registry_path()?;
     let _lock = registry_lock(&path).await?;
@@ -1342,7 +1342,7 @@ pub async fn create_profile(
             (path.clone(), public_key, created.then_some(path), next_step)
         }
         None => {
-            let GeneratedApiKey { public_key, path } = generate(None, curve).await?;
+            let GeneratedApiKey { public_key, path } = generate(None, algorithm).await?;
             let next_step = format!(
                 "register {} on a user in organization {organization_id}, under Advanced settings when adding the API key in the dashboard, then run tk login --profile-name {}",
                 public_key.registration(),
@@ -1518,21 +1518,21 @@ mod tests {
     }
 
     #[test]
-    fn profile_create_curve_defaults_to_p256_and_conflicts_with_an_api_key_file() {
+    fn profile_create_algorithm_defaults_to_p256_and_conflicts_with_an_api_key_file() {
         assert!(matches!(
             ProfileParser::try_parse_from(["profile", "create"]),
             Ok(ProfileParser {
                 command: ProfileCommand::Create(CreateArgs {
-                    curve: KeyAlgorithm::P256,
+                    algorithm: KeyAlgorithm::P256,
                     ..
                 }),
             })
         ));
         assert!(matches!(
-            ProfileParser::try_parse_from(["profile", "create", "--curve", "ml-dsa-44"]),
+            ProfileParser::try_parse_from(["profile", "create", "--algorithm", "ml-dsa-44"]),
             Ok(ProfileParser {
                 command: ProfileCommand::Create(CreateArgs {
-                    curve: KeyAlgorithm::MlDsa44,
+                    algorithm: KeyAlgorithm::MlDsa44,
                     ..
                 }),
             })
@@ -1541,7 +1541,7 @@ mod tests {
             ProfileParser::try_parse_from([
                 "profile",
                 "create",
-                "--curve",
+                "--algorithm",
                 "ml-dsa-44",
                 "--api-key-file",
                 "key.json",

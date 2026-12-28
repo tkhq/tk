@@ -378,7 +378,7 @@ fn an_ml_dsa_44_credential_authenticates_its_user() {
     let (user_id, _) = run.create_user("ml-dsa-44");
 
     let key_path = run.home().join("ml-dsa-44.json");
-    let generated = run.generate_key_on_curve(&key_path, "ml-dsa-44");
+    let generated = run.generate_key_with_algorithm(&key_path, "ml-dsa-44");
     assert_eq!(generated["data"]["curve"], "ml-dsa-44");
     let public_key = generated["data"]["publicKey"].as_str().unwrap().to_string();
     assert_eq!(public_key.len(), 2624);
