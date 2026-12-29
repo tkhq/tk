@@ -651,7 +651,7 @@ tk api-key generate [OPTIONS]
 | Argument | Notes | Description |
 |---|---|---|
 | `--output <OUTPUT>` |  | New credential JSON path; defaults to a file named by the key's ID under ~/.config/turnkey/tk/api-keys/ |
-| `--curve <CURVE>` | default `p256`; one of `p256`, `ml-dsa-44` | Curve of the new credential |
+| `--algorithm <ALGORITHM>` | default `p256`; one of `p256`, `ml-dsa-44` | Signature algorithm of the new credential |
 
 #### `tk api-key list`
 
@@ -1476,11 +1476,11 @@ tk profile create [OPTIONS]
 |---|---|---|
 | `--profile-name <NAME>` | default `default` | Name for the new profile |
 | `--api-key-file <API_KEY_FILE>` |  | Existing credential JSON file to copy under ~/.config/turnkey/tk/api-keys/ instead of generating one |
-| `--curve <CURVE>` | default `p256`; one of `p256`, `ml-dsa-44` | Curve of the generated credential |
+| `--algorithm <ALGORITHM>` | default `p256`; one of `p256`, `ml-dsa-44` | Signature algorithm of the generated credential |
 
 Constraints:
 
-- `--curve` conflicts with `--api-key-file`
+- `--algorithm` conflicts with `--api-key-file`
 
 #### `tk profile list`
 

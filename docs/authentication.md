@@ -9,7 +9,7 @@ tk profile create --profile-name admin --organization-id ORG_UUID
 
 # Create one with a post-quantum ML-DSA-44 credential instead. Register the
 # printed publicKey; keyId is the SHA-256 of that key.
-tk profile create --profile-name admin --organization-id ORG_UUID --curve ml-dsa-44
+tk profile create --profile-name admin --organization-id ORG_UUID --algorithm ml-dsa-44
 
 # Verify the credential with Turnkey and select the profile.
 tk login --profile-name admin

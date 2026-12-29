@@ -24,16 +24,17 @@ pub struct GenerateArgs {
     /// Existing files are never overwritten.
     #[arg(long)]
     output: Option<PathBuf>,
-    /// Curve of the new credential.
+    /// Signature algorithm of the new credential.
     #[arg(long, value_enum, default_value_t)]
-    curve: KeyAlgorithm,
+    algorithm: KeyAlgorithm,
 }
 
 impl GenerateArgs {
     pub async fn run(self) -> Result<OperationOutput> {
-        let Self { output, curve } = self;
-        let GeneratedApiKey { public_key, path } = generate(output, curve).await?;
-        let mut record = json!({"publicKey": public_key.to_string(), "curve": curve, "path": path});
+        let Self { output, algorithm } = self;
+        let GeneratedApiKey { public_key, path } = generate(output, algorithm).await?;
+        let mut record =
+            json!({"publicKey": public_key.to_string(), "curve": algorithm, "path": path});
         public_key.insert_key_id(&mut record);
         Ok(OperationOutput::result("api-key.generate", record))
     }
@@ -124,7 +125,7 @@ mod tests {
         let path = dir.path().join("key.json");
         let output = GenerateArgs {
             output: Some(path.clone()),
-            curve: KeyAlgorithm::P256,
+            algorithm: KeyAlgorithm::P256,
         }
         .run()
         .await
@@ -169,7 +170,7 @@ mod tests {
         fs::write(&path, b"existing").unwrap();
         let error = GenerateArgs {
             output: Some(path.clone()),
-            curve: KeyAlgorithm::P256,
+            algorithm: KeyAlgorithm::P256,
         }
         .run()
         .await
@@ -190,7 +191,7 @@ mod tests {
         symlink(&target, &path).unwrap();
         let error = GenerateArgs {
             output: Some(path),
-            curve: KeyAlgorithm::P256,
+            algorithm: KeyAlgorithm::P256,
         }
         .run()
         .await
