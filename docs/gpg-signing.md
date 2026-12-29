@@ -24,7 +24,11 @@ tk gpg sign --file ./release.tar.gz --output ./release.tar.gz.asc
 echo hello | tk gpg sign
 ```
 
-To sign commits with this key, see [Git signing](./git-signing.md#gpg-signing).
+A key's `address` in the `keys create`, `keys add`, and `keys list --wallet-id`
+records is its public key; a signing policy names it as `wallet_account.address`
+to cover that key alone, where `wallet.id` would cover every key in the
+wallet. To sign commits with this key, see
+[Git signing](./git-signing.md#gpg-signing).
 
 ## GitHub
 

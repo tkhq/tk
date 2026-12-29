@@ -129,6 +129,7 @@ pub struct SignArgs {
 struct KeySummary {
     key_index: u32,
     fingerprint: String,
+    address: String,
     user_id: String,
     created: u32,
 }
@@ -463,6 +464,7 @@ async fn register(
     let keys::GpgKey {
         index,
         account_id,
+        address,
         key,
     } = key;
     let entry = GpgKeyEntry {
@@ -477,6 +479,7 @@ async fn register(
         key: KeySummary {
             key_index: index,
             fingerprint: entry.fingerprint().to_string(),
+            address,
             user_id: entry.key.user_id.as_str().to_owned(),
             created: entry.key.signing.created,
         },

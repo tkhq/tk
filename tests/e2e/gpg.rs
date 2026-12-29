@@ -53,6 +53,11 @@ fn create_key_with(run: &Run, cli: &mut Command, wallet: &str, user_id: &str) ->
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_lowercase())
     );
     assert!(created["created"].as_u64().unwrap() > 1_700_000_000);
+    let address = created["address"].as_str().unwrap();
+    assert!(
+        address.len() == 130 && address.starts_with("04"),
+        "the address is the uncompressed P-256 public key: {address}"
+    );
     created
 }
 
@@ -243,8 +248,8 @@ fn gpg_keys_create_list_export_sign_remove_and_add() {
             "reason": "gpg_keys_listed",
             "walletId": wallet,
             "keys": [
-                {"keyIndex": 1, "fingerprint": fingerprint, "userId": USER_ID, "created": created["created"]},
-                {"keyIndex": 2, "fingerprint": second_fingerprint, "userId": SECOND_USER_ID, "created": second["created"]},
+                {"keyIndex": 1, "fingerprint": fingerprint, "address": created["address"], "userId": USER_ID, "created": created["created"]},
+                {"keyIndex": 2, "fingerprint": second_fingerprint, "address": second["address"], "userId": SECOND_USER_ID, "created": second["created"]},
             ],
         })
     );
@@ -319,6 +324,7 @@ fn gpg_keys_create_list_export_sign_remove_and_add() {
             "walletId": wallet,
             "keyIndex": 2,
             "fingerprint": second_fingerprint,
+            "address": second["address"],
             "userId": SECOND_USER_ID,
             "created": second["created"],
         })
@@ -487,11 +493,14 @@ fn signing_git_commits_gpg_with_scoped_policy() {
     let run = Run::new();
     let (_, agent_id, agent) = run.create_agent();
     let wallet = create_wallet(&run, "gpg", json!([]));
-    let other_wallet = create_wallet(&run, "gpg-outside-scope", json!([]));
-    run.allow_user_signing("agents-sign-gpg", &agent_id, SignScope::Wallet(&wallet));
 
     let created = create_key(&run, &wallet, USER_ID);
     let fingerprint = created["fingerprint"].as_str().unwrap().to_string();
+    run.allow_user_signing(
+        "agents-sign-gpg",
+        &agent_id,
+        SignScope::WalletAccount(created["address"].as_str().unwrap()),
+    );
     let rerun = run.ok(run.admin().args([
         "gpg",
         "keys",
@@ -509,12 +518,13 @@ fn signing_git_commits_gpg_with_scoped_policy() {
             "walletId": wallet,
             "keyIndex": created["keyIndex"],
             "fingerprint": fingerprint,
+            "address": created["address"],
             "userId": USER_ID,
             "created": created["created"],
         }),
         "rerunning create with a user ID the wallet holds registers that key"
     );
-    let other = create_key(&run, &other_wallet, SECOND_USER_ID);
+    let other = create_key(&run, &wallet, SECOND_USER_ID);
     let other_fingerprint = other["fingerprint"].as_str().unwrap().to_string();
 
     let added = add_key(&run, &mut run.as_user(&agent), &wallet, &fingerprint);
@@ -526,6 +536,7 @@ fn signing_git_commits_gpg_with_scoped_policy() {
             "walletId": wallet,
             "keyIndex": created["keyIndex"],
             "fingerprint": fingerprint,
+            "address": created["address"],
             "userId": USER_ID,
             "created": created["created"],
         })
@@ -543,12 +554,7 @@ fn signing_git_commits_gpg_with_scoped_policy() {
         exported["armored"].as_str().unwrap(),
     );
 
-    add_key(
-        &run,
-        &mut run.as_user(&agent),
-        &other_wallet,
-        &other_fingerprint,
-    );
+    add_key(&run, &mut run.as_user(&agent), &wallet, &other_fingerprint);
     run.err_unauthorized(run.as_user(&agent).args([
         "gpg",
         "keys",
@@ -557,7 +563,7 @@ fn signing_git_commits_gpg_with_scoped_policy() {
         &other_fingerprint,
     ]));
     let payload = run.home.path().join("payload.txt");
-    fs::write(&payload, b"outside the policy scope\n").unwrap();
+    fs::write(&payload, b"another key in the same wallet\n").unwrap();
     run.err_unauthorized(
         run.as_user(&agent)
             .args(["gpg", "sign", "--key", &other_fingerprint, "--file"])

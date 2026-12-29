@@ -128,7 +128,9 @@ set", but its list must then match the ALLOW's list exactly.
 
 An agent that pushes over SSH or signs commits holds no key material. The
 SSH key is a Turnkey private key served by `tk ssh agent`; the OpenPGP key is a
-wallet account signed through `tk gpg`. Scope by the exact resource, and name
+wallet account signed through `tk gpg`. Scope by the exact key, `private_key.id`
+or the `address` from `tk gpg keys create` as `wallet_account.address`, never
+`wallet.id`, which covers every key in the wallet. Name
 the one user that serves the key in the consensus: a tag consensus would let
 every tagged agent sign with it. Give each identity that GitHub should see one
 key: an agent that signs as itself gets its own key, and brokers that sign as
@@ -149,20 +151,20 @@ tk --profile admin --message-format json policy create --name agents-sign-ssh --
 ```sh
 tk --profile admin --message-format json policy create --name agents-sign-gpg --effect allow \
   --consensus "approvers.any(user, user.id == '${AGENT_USER_ID}')" \
-  --condition "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && wallet.id == '${WALLET_ID}'"
+  --condition "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && wallet_account.address == '${KEY_ADDRESS}'"
 ```
 
 A signing broker that serves the key over a socket to a credential-free
 application is its own principal: a broker user named in this ALLOW, a
 `broker` tag with the credential DENY above, no export ALLOW, and no `agent`
-ALLOW on its wallet.
+ALLOW on its key.
 
 <!-- shared: brokers-sign-gpg -->
 <!-- example: policy-patterns.brokers-sign-gpg -->
 ```sh
 tk --profile admin --message-format json policy create --name brokers-sign-gpg --effect allow \
   --consensus "approvers.any(user, user.id == '${BROKER_USER_ID}')" \
-  --condition "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && wallet.id == '${WALLET_ID}'"
+  --condition "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && wallet_account.address == '${KEY_ADDRESS}'"
 ```
 
 ### Brokers that share one key

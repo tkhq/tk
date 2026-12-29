@@ -49,6 +49,7 @@ fn parse_path(path: &str) -> Option<u32> {
 pub struct GpgKey {
     pub index: u32,
     pub account_id: String,
+    pub address: String,
     pub key: OpenPgpKey,
 }
 
@@ -57,11 +58,13 @@ impl From<GpgKey> for KeySummary {
         let GpgKey {
             index,
             account_id: _,
+            address,
             key,
         } = key;
         Self {
             key_index: index,
             fingerprint: key.signing.fingerprint().to_string(),
+            address,
             user_id: key.user_id.into_string(),
             created: key.signing.created,
         }
@@ -182,6 +185,7 @@ fn sort_accounts(accounts: Vec<WalletAccount>) -> Result<WalletKeys> {
         keys.push(GpgKey {
             index,
             account_id: wallet_account_id,
+            address,
             key: OpenPgpKey {
                 user_id,
                 signing: SigningKey { point, created },

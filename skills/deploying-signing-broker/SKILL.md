@@ -26,11 +26,11 @@ as the broker principal; its broker rule lists the substitutions.
   the shared-uid socket model the application and broker share a numeric uid and
   nothing else, and the application mounts the runtime read-only. Publish no ports.
 - The broker is its own principal: tag `BROKER_TAG`, profile `broker`, one
-  signing ALLOW naming its user id and scoped to `WALLET_ID`, one credential
+  signing ALLOW naming its user id and scoped to `KEY_ADDRESS`, one credential
   DENY, no export policy.
 - The application gets the runtime and public key read-only and never the broker's
   profile, registry, credential, or provisioner state; an application profile, if one
-  exists, has no signing policy on this wallet. The provisioner gets neither the broker
+  exists, has no signing policy on this key. The provisioner gets neither the broker
   runtime nor the broker `HOME`, only the expected broker user id, the generated public API key, and the bounded lifetime.
 - The broker serves one pinned fingerprint. Its socket grants signing authority: `0660`
   through the application's supplemental group, or `0600` when the application and broker run as one numeric uid.
@@ -39,8 +39,8 @@ as the broker principal; its broker rule lists the substitutions.
 
 ## Instructions
 
-Inputs: `WALLET_ID` and `FINGERPRINT` from
-[signing-git-commits](../signing-git-commits/SKILL.md) steps 1 and 3 (skip its
+Inputs: `WALLET_ID`, `FINGERPRINT`, and `KEY_ADDRESS` from
+[signing-git-commits](../signing-git-commits/SKILL.md) steps 1 and 2 (skip its
 agent policy), the broker tag (`BROKER_TAG`, created like the agent tag), the
 `broker` and `provisioner` profiles, the socket model (group `10000` in step 3,
 or a shared uid), and the session lifetime.
@@ -65,7 +65,7 @@ or a shared uid), and the session lifetime.
    ```sh
    tk --profile admin --message-format json policy create --name brokers-sign-gpg --effect allow \
      --consensus "approvers.any(user, user.id == '${BROKER_USER_ID}')" \
-     --condition "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && wallet.id == '${WALLET_ID}'"
+     --condition "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && wallet_account.address == '${KEY_ADDRESS}'"
    ```
 
 2. **Lay out host state.** Create mode-`0700` homes for the application, broker, and
@@ -189,7 +189,7 @@ refuses an unserved key, cannot register a credential, signs after a rotation, a
   and socket group, the runtime directory lacks group execute, or the two uids differ under the shared-uid model.
 - Signing reports the agent is unavailable: the path is not a socket on both sides, or the broker left the foreground.
 - `gpg keys export` or signing fails `unauthorized`: the ALLOW names another
-  user id or another wallet. Do not export as root.
+  user id or another key's address. Do not export as root.
 - `tk whoami` in the application resolves to the broker user, or it can sign
   or export with the broker's profile: the broker's credential crossed over.
 
